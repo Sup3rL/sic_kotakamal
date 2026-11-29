@@ -13,7 +13,6 @@ ai/
 data/                      Dataset fitur dan sampel 50 Hz sebelum cleaning
 data_bersih/               Dataset hasil cleaning + ringkasan cleaning
 docs/                      Panduan penggunaan, dokumen dataset, dan guideline SIC
-edge_impulse/              Opsi kedua: dataset 50 Hz siap upload + panduan embed ESP32
 firmware/
   esp32_main/esp.ino        ESP32 utama: MPU6050, sensor, servo, Serial/HTTP
   esp32_cam/cam.ino         ESP32-CAM: capture dan kirim foto lewat HTTP

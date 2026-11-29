@@ -7,21 +7,24 @@
  *   3. wait until nothing more falls in (QUIET_MS) and coins stop rolling (SETTLE_MS)
  *   4. pulse the trigger wire -> ESP32-CAM takes the photo
  *   5. wait CAPTURE_MS so the camera has grabbed the picture
- *   6. servo tilts the tray (money slides into the vault), then goes back level
+ *   6. slot servo closes the top hole, tray servo tilts (money slides into the vault), then tray returns level and slot re-opens
  *   7. relay turns the LED OFF
  *   8. VL53L0X measures how full the vault is
  *   9. LCD shows "Terima kasih!" + the amount the AI read (from server.py GET /lcd)
  * The LCD works without Wi-Fi too: then it shows the steps and "Terima kasih!" without an amount.
  * The MPU6050 is read the whole time (50 Hz) and summarised once per second. The 10 features are
- * posted over Wi-Fi to server.py for Random Forest inference. Type "f" to print those rows as
- * "[FEAT] {...}" and "r" for raw samples when recording the Stage 3 dataset.
+ * posted over Wi-Fi to server.py for Random Forest inference, and the buzzer + LCD react to the
+ * predicted motion class (Normal / Diguncang / Diangkat / Terguling). Type "f" to print those rows
+ * as "[FEAT] {...}" and "r" for raw samples when recording the Stage 3 dataset.
  *
  * Board: "ESP32 Dev Module" (or "DOIT ESP32 DEVKIT V1"). NOT "AI Thinker ESP32-CAM".
  * Libraries (Library Manager): ESP32Servo, VL53L0X (by Pololu),
  *   LiquidCrystal I2C (by Frank de Brabander). Wire, WiFi, HTTPClient are built in.
  *
  * Wiring:
- *   IR FC-51 OUT          -> GPIO 17   (VCC 3V3, GND)
+ *   IR FC-51 OUT          -> GPIO 18   (VCC 3V3, GND)
+ *   Buzzer                -> GPIO 4    (VCC, GND)
+ *   Slot-cover servo      -> GPIO 17   (5V 3A rail, closes slot while tray lifts)
  *   Relay module IN       -> GPIO 26   (relay VCC 5V, GND; LED power goes through COM / NO)
  *   Trigger to ESP32-CAM  -> GPIO 27 -> IO13 on the camera (plus a shared GND)
  *   Servo MG996R signal   -> GPIO 25   (servo power from the 5V 3A rail, NOT from the ESP32)
@@ -32,11 +35,12 @@
  *
  * Serial Monitor 115200. Commands:
  *   s = self-check     c = run one full cycle now (as if money fell in)
- *   p = photo only     d = tilt the tray once        l = relay/LED on/off
- *   i = IR state       v = VL53 live on/off          m = MPU live on/off
- *   f = [FEAT] rows (1/s, for scikit-learn)           r = [RAW] rows (50/s, for Edge Impulse)
+ *   p = photo only     d = tilt the tray once        g = toggle slot servo (open/close)
+ *   b = buzzer test    l = relay/LED on/off          i = IR state
+ *   v = VL53 live on/off                             m = MPU live on/off
+ *   f = [FEAT] rows (1/s, for scikit-learn)          r = [RAW] rows (50/s, for Edge Impulse)
  *   t = LCD test (shows a fake "Rp10.000" thank-you screen)
- *   a number (e.g. 150) = move the servo there.
+ *   a number (e.g. 150) = move the tray servo there.
  * record.py turns f and r on by itself (close the Serial Monitor first). While f or r is on, HTTP
  * polling and MPU inference are paused so dataset capture stays isolated from network work.
  */
@@ -57,22 +61,29 @@ const char* WIFI_SSID = "yey";
 const char* WIFI_PASS = "12121212";
 const char* SERVER    = "http://172.22.9.175:8000";
 
-// Donation state type must be declared before Arduino generates function prototypes.
+// Enum types must be declared before Arduino generates function prototypes.
 enum State { IDLE, COLLECTING, CAPTURING, DUMPING, RETURNING };
+enum MpuAlarm { ALARM_NONE, ALARM_SHAKE, ALARM_LIFT, ALARM_TIP };
 
 // ---------- Pins ----------
-const int PIN_IR      = 18;
-const int PIN_RELAY   = 26;
-const int PIN_TRIGGER = 27;
-const int PIN_SERVO   = 25;
+const int PIN_BUZZER     = 4;
+const int PIN_SLOT_SERVO = 17;
+const int PIN_IR         = 18;
+const int PIN_RELAY      = 26;
+const int PIN_TRIGGER    = 27;
+const int PIN_SERVO      = 25;
 
 // Most cheap relay modules switch ON when IN is LOW ("active low"). If your LED is ON when it
 // should be OFF (and the other way round), change this to false.
 const bool RELAY_ACTIVE_LOW = false;
+// Set to true if your buzzer module turns ON when the pin is LOW.
+const bool BUZZER_ACTIVE_LOW = false;
 
 // ---------- Tuning ----------
 const int TRAY_FLAT = 150;                  // calibrated on Uno's servo: tray level
 const int TRAY_DUMP = 90;                   // calibrated: tray tipped (this servo turns the other way)
+const int SLOT_OPEN  = 0;                   // calibrate: slot-cover servo open (accepting money)
+const int SLOT_CLOSE = 90;                  // calibrate: slot-cover servo closed when tray lifts
 const unsigned long QUIET_MS       = 1500;  // nothing fell past the IR for this long = donor is done
 const unsigned long SETTLE_MS      = 400;   // extra time for a rolling coin to stop
 const unsigned long MAX_COLLECT_MS = 8000;  // never wait longer than this before taking the photo
@@ -81,11 +92,15 @@ const unsigned long DUMP_HOLD_MS   = 1000;  // how long the tray stays tipped
 const unsigned long RETURN_MS      = 700;   // time for the tray to get back level before the LED goes off
 const int VAULT_EMPTY_MM = 175;             // calibrated: VL53L0X reading with an empty vault
 const int VAULT_FULL_MM  = 40;              // reading when the vault is full
+const float MPU_CONF_MIN = 0.65f;           // minimum AI confidence to trigger alarm
+const uint8_t MPU_CONFIRM_COUNT = 2;        // consecutive windows needed to confirm/clear alarm
+const unsigned long ALARM_STALE_MS = 10000; // silence alarm if server stops responding
 
-Servo tray;
+Servo tray, slotServo;
 VL53L0X tof;
 bool hasTof = false, hasMpu = false;
 bool vlLive = false, mpuLive = false, featSerial = false, rawSerial = false;
+bool slotClosed = false;
 int fullnessPct = -1;
 unsigned long servoBusyUntil = 0;
 
@@ -104,6 +119,116 @@ void setRelay(bool on) {
   relayOn = on;
   digitalWrite(PIN_RELAY, (on ^ RELAY_ACTIVE_LOW) ? HIGH : LOW);
   Serial.printf("[RELAY]  LED %s\n", on ? "ON" : "OFF");
+}
+
+// ---------- Slot-cover servo (GPIO 17) ----------
+void setSlotClosed(bool close) {
+  slotClosed = close;
+  int angle = close ? SLOT_CLOSE : SLOT_OPEN;
+  slotServo.write(angle);
+  Serial.printf("[SLOT]   %s (%d deg)\n", close ? "CLOSED" : "OPEN", angle);
+}
+
+// ---------- Buzzer & MPU AI alarm (GPIO 4) ----------
+portMUX_TYPE mpuMux = portMUX_INITIALIZER_UNLOCKED;
+volatile MpuAlarm activeAlarm = ALARM_NONE;
+volatile unsigned long lastMpuResponseMs = 0;
+uint8_t alertStreak = 0, normalStreak = 0;
+bool buzzerOn = false;
+unsigned long buzzerTestUntil = 0;
+
+void setBuzzerRaw(bool on) {
+  if (buzzerOn == on) return;
+  buzzerOn = on;
+  digitalWrite(PIN_BUZZER, (on ^ BUZZER_ACTIVE_LOW) ? HIGH : LOW);
+}
+
+const char* alarmName(MpuAlarm a) {
+  switch (a) {
+    case ALARM_SHAKE: return "Diguncang";
+    case ALARM_LIFT:  return "Diangkat";
+    case ALARM_TIP:   return "Terguling";
+    default:          return "Normal";
+  }
+}
+
+MpuAlarm getActiveAlarm() {
+  portENTER_CRITICAL(&mpuMux);
+  MpuAlarm a = activeAlarm;
+  portEXIT_CRITICAL(&mpuMux);
+  return a;
+}
+
+bool parseMpuResponse(const String& json, String& label, float& conf) {
+  int kLabel = json.indexOf("\"label\"");
+  if (kLabel < 0) return false;
+  int colon = json.indexOf(':', kLabel + 7);
+  int q1 = json.indexOf('"', colon + 1);
+  int q2 = json.indexOf('"', q1 + 1);
+  if (colon < 0 || q1 < 0 || q2 <= q1) return false;
+  label = json.substring(q1 + 1, q2);
+
+  conf = 0.0f;
+  int kConf = json.indexOf("\"confidence\"");
+  if (kConf >= 0) {
+    int cColon = json.indexOf(':', kConf + 12);
+    if (cColon >= 0) {
+      int start = cColon + 1;
+      while (start < (int)json.length() && json[start] == ' ') start++;
+      int end = start;
+      while (end < (int)json.length() && json[end] != ',' && json[end] != '}') end++;
+      conf = json.substring(start, end).toFloat();
+    }
+  }
+  return true;
+}
+
+void updateMpuAlarmFromPrediction(const String& label, float conf) {
+  MpuAlarm mapped = ALARM_NONE;
+  if (label == "Diguncang") mapped = ALARM_SHAKE;
+  else if (label == "Diangkat") mapped = ALARM_LIFT;
+  else if (label == "Terguling") mapped = ALARM_TIP;
+
+  MpuAlarm nextAlarm = getActiveAlarm();
+  if (mapped == ALARM_NONE) {
+    alertStreak = 0;
+    if (normalStreak < 255) normalStreak++;
+    if (normalStreak >= MPU_CONFIRM_COUNT) nextAlarm = ALARM_NONE;
+  } else if (conf >= MPU_CONF_MIN) {
+    normalStreak = 0;
+    if (alertStreak < 255) alertStreak++;
+    if (alertStreak >= MPU_CONFIRM_COUNT) nextAlarm = mapped;
+  }
+
+  unsigned long nowMs = millis();
+  portENTER_CRITICAL(&mpuMux);
+  lastMpuResponseMs = nowMs;
+  if (nextAlarm != activeAlarm) {
+    activeAlarm = nextAlarm;
+  }
+  portEXIT_CRITICAL(&mpuMux);
+}
+
+void buzzerTick() {
+  unsigned long nowMs = millis();
+  if (nowMs < buzzerTestUntil) {
+    setBuzzerRaw(true);
+    return;
+  }
+
+  portENTER_CRITICAL(&mpuMux);
+  if (activeAlarm != ALARM_NONE && nowMs - lastMpuResponseMs > ALARM_STALE_MS) {
+    activeAlarm = ALARM_NONE;
+  }
+  MpuAlarm a = activeAlarm;
+  portEXIT_CRITICAL(&mpuMux);
+
+  switch (a) {
+    case ALARM_SHAKE: setBuzzerRaw((nowMs % 240) < 120); break;  // beep cepat
+    case ALARM_LIFT:  setBuzzerRaw((nowMs % 550) < 350); break;  // beep tegas berulang
+    case ALARM_TIP:   setBuzzerRaw(true); break;                 // bunyi terus
+    default:          setBuzzerRaw(false); break;
+  }
 }
 
 // ---------- Camera trigger (one-way wire: the ESP32 cannot see whether the photo worked) ----------
@@ -344,6 +469,11 @@ void mpuHttpWorker(void* parameter) {
     if (code == 200) {
       String result = http.getString();
       Serial.printf("[AI MPU] %s\n", result.c_str());
+      String label;
+      float conf = 0.0f;
+      if (parseMpuResponse(result, label, conf)) {
+        updateMpuAlarmFromPrediction(label, conf);
+      }
     } else {
       Serial.printf("[AI MPU] HTTP %d\n", code);
     }
@@ -399,6 +529,7 @@ void donationFlow() {
 
     case CAPTURING:                         // step 5: give the camera time to grab the picture
       if (dt >= CAPTURE_MS) {
+        setSlotClosed(true);                // close top slot before lifting the tray
         Serial.printf("[SERVO]  tilting tray to %d deg\n", TRAY_DUMP);
         servoBusyUntil = millis() + DUMP_HOLD_MS + RETURN_MS + 800;
         tray.write(TRAY_DUMP);              // step 6: servo tilts the tray
@@ -416,9 +547,11 @@ void donationFlow() {
 
     case RETURNING:
       if (dt >= RETURN_MS) {
+        setSlotClosed(false);               // re-open top slot once tray is level
+        servoBusyUntil = millis() + 800;
         setRelay(false);                    // step 7: LED off
         reportVault();                      // step 8: how full is the vault
-        takeIrHit();                        // ignore anything the tilt itself caused
+        takeIrHit();                        // ignore anything the tilt/slot itself caused
         if (!waitResult) showThanks("", 0); // no Wi-Fi: thank the donor right away
         Serial.println("---- ready for the next donation ----");
         setState(IDLE);
@@ -474,9 +607,11 @@ void serverTick() {
   }
 }
 
-// Idle screen: alternates a welcome text and the collected total; warns when the vault is full.
+// Idle screen: alternates a welcome text and the collected total; warns on alarm or full vault.
 void lcdTick() {
   if (!lcd || state != IDLE || waitResult || millis() < lcdHoldUntil) return;
+  MpuAlarm alarm = getActiveAlarm();
+  if (alarm != ALARM_NONE) { lcdShow("PERINGATAN!", "Kotak " + String(alarmName(alarm)), 0); return; }
   if (fullnessPct >= 90) { lcdShow("KOTAK PENUH", "Hubungi pengurus", 0); return; }
   bool totalPage = SHOW_TOTAL && terkumpul >= 0 && (millis() / 4000) % 2 == 1;
   if (totalPage) lcdShow("Terkumpul", rupiah(terkumpul), 0);
@@ -501,7 +636,11 @@ void selfCheck(bool atBoot) {
                 blocked ? "  <- WARNING: blocked with nothing in the funnel? turn the IR potentiometer" : "");
   Serial.printf("[RELAY]  pin %d, LED is %s (active %s). Type l to test\n", PIN_RELAY, relayOn ? "ON" : "OFF",
                 RELAY_ACTIVE_LOW ? "LOW" : "HIGH");
+  Serial.printf("[BUZZER] pin %d, active %s, alarm = %s. Type b to test\n", PIN_BUZZER,
+                BUZZER_ACTIVE_LOW ? "LOW" : "HIGH", alarmName(getActiveAlarm()));
   Serial.printf("[SERVO]  pin %d, level = %d deg, tilt = %d deg. Type d to test\n", PIN_SERVO, TRAY_FLAT, TRAY_DUMP);
+  Serial.printf("[SLOT]   pin %d, open = %d deg, close = %d deg (%s). Type g to toggle\n", PIN_SLOT_SERVO,
+                SLOT_OPEN, SLOT_CLOSE, slotClosed ? "CLOSED" : "OPEN");
   Serial.printf("[CAMERA] trigger pin %d -> CAM IO13. Type p, then look at the camera's Serial Monitor\n", PIN_TRIGGER);
   if (lcd) Serial.printf("[LCD]    OK (I2C 0x%02X). Type t to test\n", lcdAddr);
   else Serial.println("[LCD]    MISSING: nothing at I2C 0x27/0x3F. Check SDA 21 / SCL 22 / 5V / GND");
@@ -509,7 +648,7 @@ void selfCheck(bool atBoot) {
   else if (WiFi.status() == WL_CONNECTED)
     Serial.printf("[WIFI]   OK, IP %s, server %s, last seq %ld\n", WiFi.localIP().toString().c_str(), SERVER, lastSeq);
   else Serial.printf("[WIFI]   not connected yet to \"%s\" (2.4 GHz only)\n", WIFI_SSID);
-  Serial.println("Commands: s c p d l i v m f r t, or a number = servo angle");
+  Serial.println("Commands: s c p d g b l i v m f r t, or a number = tray servo angle");
   Serial.println("================================");
 }
 
@@ -528,11 +667,20 @@ void serialCommands() {
   if (c == 's') selfCheck(false);
   if (c == 'c' && idle) startCycle("manual cycle (c)");
   if (c == 'p') triggerCamera();
-  if (c == 'd' && idle) {                   // tilt the tray once (LED goes off afterwards)
+  if (c == 'd' && idle) {                   // tilt the tray once (slot closes while tilting)
+    setSlotClosed(true);
     Serial.printf("[SERVO]  tilting tray to %d deg\n", TRAY_DUMP);
     servoBusyUntil = millis() + DUMP_HOLD_MS + RETURN_MS + 800;
     tray.write(TRAY_DUMP);
     setState(DUMPING);
+  }
+  if (c == 'g' && idle) {
+    servoBusyUntil = millis() + 800;
+    setSlotClosed(!slotClosed);
+  }
+  if (c == 'b') {
+    buzzerTestUntil = millis() + 250;
+    Serial.println("[BUZZER] test beep (250 ms)");
   }
   if (c == 'l' && idle) setRelay(!relayOn);
   if (c == 'i') Serial.printf("[IR]     now %s, passes counted: %lu\n", digitalRead(PIN_IR) == LOW ? "BLOCKED" : "clear", irCount);
@@ -554,9 +702,11 @@ void vaultLive() {
 void setup() {
   Serial.begin(115200);
   delay(300);
-  // Set the relay to OFF before making the pin an output, so the LED doesn't flash at boot
+  // Set relay & buzzer to OFF before making them outputs, so they don't trigger at boot
   digitalWrite(PIN_RELAY, RELAY_ACTIVE_LOW ? HIGH : LOW);
   pinMode(PIN_RELAY, OUTPUT);
+  digitalWrite(PIN_BUZZER, BUZZER_ACTIVE_LOW ? HIGH : LOW);
+  pinMode(PIN_BUZZER, OUTPUT);
   pinMode(PIN_TRIGGER, OUTPUT); digitalWrite(PIN_TRIGGER, LOW);
   pinMode(PIN_IR, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(PIN_IR), onIr, FALLING);
@@ -565,6 +715,9 @@ void setup() {
   tray.setPeriodHertz(50);
   tray.attach(PIN_SERVO, 500, 2400);
   tray.write(TRAY_FLAT);
+  slotServo.setPeriodHertz(50);
+  slotServo.attach(PIN_SLOT_SERVO, 500, 2400);
+  setSlotClosed(false);
   lcdBegin();
   wifiBegin();
   startMpuHttpWorker();
@@ -583,4 +736,5 @@ void loop() {
   vaultLive();
   serverTick();
   lcdTick();
+  buzzerTick();
 }
