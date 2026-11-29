@@ -1,0 +1,286 @@
+# Panduan Penggunaan — AI Kotak Amal (sic_kotakamal)
+
+Dokumen ini menjelaskan dua jalur AI yang berbeda: deteksi nominal uang dari kamera dan klasifikasi
+gerakan MPU6050 dari fitur sensor. Instruksi tersedia untuk **Linux (Arch)** dan **Windows**.
+
+---
+
+## 1. Gambaran alur
+
+```
+Deteksi uang:
+ESP32-CAM foto → POST http://<ip-laptop>:8000/capture?cam=top
+   → server.py → model uang (uang_v2.onnx) → simpan hasil foto dan log
+
+Klasifikasi MPU6050:
+MPU6050 → ESP32 main → HTTP POST /mpu/predict lewat Wi-Fi
+   → server.py → model gerakan (mpu6050_rf.joblib) → terminal, browser, dan hasil/mpu_log.txt
+```
+
+Kedua model berjalan di proses `server.py` yang sama. ESP32-CAM mengirim foto uang dan ESP32 main
+mengirim fitur MPU lewat HTTP. Hasil prediksi MPU tampil di terminal server, halaman browser, dan
+dibaca kembali oleh `esp.ino` untuk mengendalikan **buzzer alarm (`GPIO 4`)** serta peringatan di **LCD 16x2**.
+
+---
+
+## 2. Struktur folder
+
+```
+sic_kotakamal/
+├── firmware/
+│   ├── esp32_cam/cam.ino          # firmware ESP32-CAM (kirim foto ke server)
+│   ├── esp32_main/esp.ino         # firmware ESP32 main (sensor, servo, trigger)
+│   └── tests/ir_test.ino          # uji sensor IR (tidak wajib)
+├── data/                          # dataset MPU6050 mentah & fitur sebelum cleaning
+├── data_bersih/                   # dataset hasil cleaning (untuk train.py)
+├── scripts/                       # perekaman, cleaning, dan utilitas dataset
+├── docs/                          # panduan, alur data, laporan, dan guideline
+├── photo_receiver.py  # (lama) hanya terima foto — GANTI ke server.py
+├── server.py          # server AI: terima foto + deteksi otomatis
+├── ai/
+│   ├── money/
+│   │   ├── predict.py  # deteksi uang dari foto
+│   │   └── models/     # uang_v2.onnx (default), uang_kertas_v2.onnx (alternatif)
+│   ├── mpu6050/        # train.py, predict.py, models/*.joblib + laporan evaluasi
+│   ├── requirements.txt
+│   ├── setup.bat       # setup sekali (Windows)
+│   └── README.md       # dokumentasi teknis ai/
+├── photos/            # foto asli dari kamera (photos/<cam>/<waktu>.jpg)
+├── hasil/             # output AI (dibuat otomatis)
+└── .gitignore
+```
+
+---
+
+## 3. Prasyarat
+
+- Python 3.12+ (untuk membuat venv)
+- ESP32-CAM (AI-Thinker), sudah terisi `firmware/esp32_cam/cam.ino`
+- ESP32 main dengan `firmware/esp32_main/esp.ino` yang mengirim fitur MPU melalui HTTP
+- Laptop dan kedua ESP32 terhubung ke **jaringan Wi-Fi yang sama** (2.4 GHz)
+
+---
+
+## 4. Setup (sekali saja)
+
+### Linux (Arch)
+
+```bash
+cd path/ke/sic_kotakamal/ai
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+Jika muncul error `libGL.so.1` saat import `cv2`:
+
+```bash
+sudo pacman -S libglvnd mesa
+```
+
+### Windows
+
+```bash
+cd C:\Users\mutaq\Documents\code\SIC\sic_kotakamal\ai
+setup.bat
+```
+
+---
+
+## 5. Atur Wi-Fi dan IP server di firmware
+
+1. Cek IP laptop di jaringan yang dipakai ESP32:
+   - **Arch:** `ip addr` → IP di interface Wi-Fi/Ethernet
+   - **Windows:** `ipconfig` → **Wireless LAN adapter Wi-Fi → IPv4 Address**
+2. Buka `firmware/esp32_cam/cam.ino`, samakan `WIFI_SSID`, `WIFI_PASS`, dan IP laptop:
+
+   ```cpp
+   const char* SERVER = "http://<IP_LAPTOP>:8000";
+   ```
+
+3. Flash ulang `firmware/esp32_cam/cam.ino` ke ESP32-CAM (Board: "AI Thinker ESP32-CAM", PSRAM enabled).
+   Jika upload gagal: tahan **IO0**, tap **RST**, lepas IO0, lalu upload lagi.
+4. Di `firmware/esp32_main/esp.ino`, samakan `WIFI_SSID`, `WIFI_PASS`, dan `SERVER` dengan jaringan
+   serta IP laptop yang menjalankan `server.py`. Flash firmware utama setelah perubahan ini.
+
+> Catatan: IP berubah jika ganti jaringan/restart. Cek ulang `ipconfig`/`ip addr` lalu
+> sesuaikan di kedua firmware dan flash ulang.
+
+---
+
+## 6. Jalankan server AI
+
+### Linux (Arch)
+
+```bash
+cd path/ke/sic_kotakamal/ai
+.venv/bin/python ../server.py
+```
+
+### Windows
+
+```bash
+cd C:\Users\mutaq\Documents\code\SIC\sic_kotakamal\ai
+.venv\Scripts\python ..\server.py
+```
+
+Biarkan terminal ini terbuka. Server memuat model uang dan model MPU sekaligus, lalu siap menerima
+foto di port **8000** serta fitur MPU di `POST /mpu/predict`.
+
+---
+
+## 7. Prediksi MPU6050 melalui HTTP
+
+Model `mpu6050_rf.joblib` berada di laptop dan dijalankan oleh `server.py`; model tidak di-flash ke
+ESP32. Firmware ESP32 main menghitung sepuluh fitur dari MPU6050 setiap detik, lalu mengirimkannya
+ke `POST /mpu/predict` lewat Wi-Fi. Tidak perlu membuka Serial Monitor atau menjalankan script MPU
+terpisah. Saat operasi normal tidak perlu USB; USB hanya dipakai untuk flashing firmware atau
+perekaman dataset secara terpisah.
+
+Prediksi terbaru dapat dilihat di halaman `http://localhost:8000` atau sebagai JSON di
+`http://localhost:8000/mpu/latest`. Riwayat prediksi tersimpan di `hasil/mpu_log.txt`.
+
+ESP32 main juga membaca respons JSON dari `POST /mpu/predict` untuk menggerakkan aktuator keamanan:
+- Jika prediksi bukan `Normal` dengan `confidence >= 0,65` muncul **2 detik berturut-turut**, **buzzer (`GPIO 4`)** berbunyi sesuai kelas (`Diguncang`: beep cepat, `Diangkat`: beep tegas berulang, `Terguling`: bunyi terus) dan LCD menampilkan `PERINGATAN! / Kotak <Kelas>`.
+- Alarm mati kembali setelah `Normal` 2 detik berturut-turut (atau jika server tidak merespons >10 detik).
+- Selama servo nampan/penutup lubang bergerak, pengiriman fitur MPU dilewati sementara agar getaran servo tidak memicu alarm palsu.
+
+Jika firmware ESP32 main yang terpasang belum mengirim fitur MPU lewat HTTP, unggah ulang
+`firmware/esp32_main/esp.ino`. ESP32-CAM tidak perlu di-flash ulang untuk jalur MPU.
+
+### Opsional: Rekam dataset baru & latih ulang (lewat USB/COM)
+
+Untuk operasi normal/prediksi live **tidak perlu kabel USB atau port COM** (cukup Wi-Fi). Perintah di bawah ini **hanya** jika ingin merekam sesi dataset baru (tutup Serial Monitor Arduino IDE dulu), membersihkan data, lalu melatih ulang model dari root proyek memakai venv AI:
+
+#### Linux (Arch)
+
+```bash
+ai/.venv/bin/python scripts/record.py /dev/ttyUSB0 Diguncang s13 kosong --durasi 60
+ai/.venv/bin/python scripts/clean_data.py
+ai/.venv/bin/python ai/mpu6050/train.py
+```
+
+#### Windows
+
+```powershell
+ai\.venv\Scripts\python scripts\record.py COM7 Diguncang s13 kosong --durasi 60
+ai\.venv\Scripts\python scripts\clean_data.py
+ai\.venv\Scripts\python ai\mpu6050\train.py
+```
+
+Perintah `train.py` memperbarui `ai/mpu6050/models/mpu6050_rf.joblib` dan laporan evaluasi
+`ai/mpu6050/models/mpu6050_rf_evaluation.json` dari `data_bersih/`.
+
+---
+
+## 8. Uji coba
+
+1. Pastikan server sudah jalan (lihat log: `Server jalan. ...`).
+2. Masukkan uang ke kotak (atau trigger manual / kirim `c` lewat Serial Monitor kamera).
+3. ESP32-CAM mengambil foto dan mengirimnya → server langsung mendeteksi.
+4. Perhatikan terminal server, akan tampil per baris, contoh:
+
+   ```
+   14:36:53 cam=top status=ok total=Rp100.000 n=1 k100000@0.92
+   ```
+
+5. Buka browser `http://localhost:8000` → menampilkan dashboard **AI Gerakan (MPU6050)** (kelas,
+   confidence, 10 fitur terakhir, riwayat 15 prediksi) dan **AI Nominal Uang (Kamera)** + foto
+   terakhir (live update tiap 1 detik via `/dashboard.json`).
+
+---
+
+## 9. Lokasi hasil
+
+| File/Folder | Isi |
+|---|---|
+| `photos/<cam>/<waktu>.jpg` | foto asli dari kamera |
+| `hasil/<cam>/<waktu>.jpg` | foto berkotak (label kelas + confidence) |
+| `hasil/log.txt` | ringkasan semua deteksi uang (satu baris per foto) |
+| `hasil/latest.json` | hasil deteksi uang terakhir (untuk dashboard/aplikasi lain) |
+| `hasil/total.json` | akumulasi nominal `ok` dan `seq` untuk endpoint `GET /lcd` |
+| `hasil/mpu_log.txt` | riwayat prediksi gerakan MPU6050 dari `POST /mpu/predict` |
+
+---
+
+## 10. LCD 16x2 di ESP32 main
+
+- Wiring: LCD + backpack I2C → SDA 21 / SCL 22 (satu jalur dengan MPU & VL53), VCC 5V, GND.
+  Alamat 0x27/0x3F dideteksi otomatis. Layar kosong/kotak-kotak → putar potensiometer biru di belakang.
+- Library: **LiquidCrystal I2C** (Frank de Brabander).
+- Di `firmware/esp32_main/esp.ino` samakan `WIFI_SSID`, `WIFI_PASS`, `SERVER` dengan `firmware/esp32_cam/cam.ino`.
+- Alur layar: `Kotak Amal / Silakan berinfaq` ⇄ `Terkumpul / Rp…` → `Uang terdeteksi` →
+  `Menghitung...` → `Terima kasih! / Rp10.000` (status `ok`) atau `Terima kasih! / Semoga berkah`
+  (status `ragu`/`kosong`/server mati — nominal tidak ditampilkan supaya tidak salah).
+- Saat nampan (`GPIO 25`) naik membuang uang ke brankas, servo penutup lubang (`GPIO 17`) otomatis menutup lubang pemasukan lalu membukanya lagi setelah nampan rata kembali.
+- Vault ≥ 90%: `KOTAK PENUH / Hubungi pengurus`. Saat alarm MPU aktif di posisi idle: `PERINGATAN! / Kotak <Kelas>`.
+- Server menyediakan `GET /lcd` → `seq;status;total;terkumpul`. Total tersimpan di `hasil/total.json`
+  (hapus file ini untuk reset ke Rp0). Hanya kamera `top` yang dihitung.
+- Uji LCD tanpa uang: ketik `t` di Serial Monitor ESP32 main (115200 baud).
+- Perintah Serial Monitor lain di `esp.ino` untuk cek/kalibrasi hardware:
+  - `s` — self-check (MPU6050, VL53L0X, IR, LCD, Wi-Fi)
+  - `c` — jalankan satu siklus donasi lengkap
+  - `p` — kirim trigger foto ke ESP32-CAM
+  - `d` / `g` — miringkan nampan servo sekali / toggle servo penutup lubang (GPIO 17)
+  - `b` / `l` — uji buzzer (GPIO 4) / nyala-matikan relay LED
+  - `i` / `v` / `m` — cek IR / toggle live VL53L0X / toggle live MPU6050
+  - angka (mis. `150`) — gerakkan servo nampan (`GPIO 25`) ke sudut tertentu
+  - `f` / `r` — toggle stream `[FEAT]` / `[RAW]` (dipakai otomatis oleh `scripts/record.py`)
+
+---
+
+## 11. Deteksi manual tanpa server (CLI)
+
+Jika hanya ingin menguji foto yang sudah ada (tanpa ESP32-CAM):
+
+### Linux (Arch)
+
+```bash
+ai/.venv/bin/python ai/money/predict.py photos/top --save hasil_manual
+ai/.venv/bin/python ai/money/predict.py foto.jpg
+```
+
+### Windows
+
+```powershell
+ai\.venv\Scripts\python ai\money\predict.py photos\top --save hasil_manual
+ai\.venv\Scripts\python ai\money\predict.py foto.jpg
+```
+
+Arti output:
+
+```
+foto.jpg  ->  status=ok  total=Rp10.000
+   k10000  conf 0.95  yakin
+```
+
+- `status=ok`     semua confidence ≥ 0,85 → langsung catat
+- `status=ragu`   ada yang < 0,85; belum ada fallback Gemini, jadi hasilnya belum yakin
+- `status=kosong` tidak ada uang terdeteksi
+
+Ambang yakin bisa diubah: `--thr 0.80` (default 0.85).
+
+---
+
+## 12. Troubleshooting
+
+| Masalah | Solusi |
+|---|---|
+| Server tidak menyala, "GAGAL memuat AI" | Jalankan dari folder `ai/` memakai venv AI, pastikan `.venv/bin/python` |
+| Error `libGL.so.1` | `sudo pacman -S libglvnd mesa` (Arch) |
+| ESP32-CAM tidak mengirim (foto tidak muncul) | Pastikan IP di `firmware/esp32_cam/cam.ino` benar & satu jaringan; cek Wi-Fi kamera (Serial Monitor) |
+| POST gagal / connection refused | Server `server.py` belum jalan — mulai dulu, baru masukkan uang |
+| Port 8000 tidak bisa diakses dari ESP32 | Izinkan port di firewall (`ufw allow 8000` / `firewalld`) |
+| Foto tersimpan tapi status selalu `ragu` | Periksa pencahayaan, pantulan, dan posisi uang. Fallback Gemini belum diimplementasikan. |
+| Tidak ada baris `[MPU]` di terminal server | Pastikan ESP32 main tersambung ke Wi-Fi yang sama, alamat `SERVER` benar, dan model `mpu6050_rf.joblib` berhasil dimuat |
+
+---
+
+## 13. Catatan WSL (jika server jalan di dalam WSL)
+
+ESP32-CAM mengirim ke IP **Windows**, bukan IP WSL. Jika server jalan di WSL, teruskan port:
+
+```bat
+netsh interface portproxy add v4tov4 listenport=8000 listenaddress=0.0.0.0 connectport=8000 connectaddress=<IP_WSL>
+```
+
+Cek IP WSL dengan `ip -4 addr`.
