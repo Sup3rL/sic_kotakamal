@@ -1,0 +1,24 @@
+# Konteks Kerja — Smart Kotak Amal
+
+Baca [Konteks.md](Konteks.md) untuk desain dan status proyek, [README.md](README.md) untuk peta repository, dan [docs/HOW_TO_USE.md](docs/HOW_TO_USE.md) untuk penggunaan sistem.
+
+## Peta kode dan data
+
+- `firmware/esp32_main/esp.ino`: ESP32 utama; mengirim fitur MPU6050 ke `server.py` melalui HTTP/Wi-Fi. Serial `[FEAT]`/`[RAW]` dipakai untuk perekaman dataset.
+- `firmware/esp32_cam/cam.ino`: ESP32-CAM mengambil foto dan mengirimnya melalui HTTP ke `server.py`.
+- `scripts/record.py`: rekam fitur per detik dan sampel 50 Hz ke `data/`.
+- `scripts/clean_data.py`: baca `data/`, hasilkan `data_bersih/`.
+- `ai/money/`: detektor dan model ONNX uang.
+- `ai/mpu6050/train.py`: latih dan evaluasi Random Forest dari `data_bersih/*.csv`, dengan split berdasarkan sesi.
+- `ai/mpu6050/predict.py`: loader dan fungsi inferensi MPU6050 yang dipakai endpoint HTTP server.
+- `ai/mpu6050/models/`: model MPU6050 dan laporan evaluasi.
+- `server.py`: terima foto ESP32-CAM untuk deteksi uang dan fitur MPU dari ESP32 utama untuk klasifikasi gerakan.
+
+## Aturan kerja
+
+- Jalankan script dataset dari root repository. Path input/output default diarahkan ke root proyek.
+- Model MPU6050 memakai sepuluh fitur numerik di `data_bersih/<Label>.csv`; kolom `sesi` dipakai untuk split, bukan sebagai input model.
+- Jalur MPU6050 dan kamera menggunakan HTTP melalui Wi-Fi lokal. Serial USB hanya untuk flashing, debug, dan perekaman dataset; MQTT belum digunakan.
+- Jika memindahkan file atau mengubah path, perbarui README dan panduan penggunaan yang terkait.
+- Jangan memasukkan kredensial Wi-Fi atau rahasia lain ke laporan atau unggahan publik.
+

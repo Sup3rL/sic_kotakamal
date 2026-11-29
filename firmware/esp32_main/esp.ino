@@ -1,5 +1,5 @@
 /*
- * Kotak Amal Cerdas - controller (ESP32 DevKit V1) + LCD 16x2; Wi-Fi only to read the AI result
+ * Kotak Amal Cerdas - controller (ESP32 DevKit V1) + LCD 16x2; Wi-Fi sends MPU features and reads money AI results
  *
  * Flow for every donation:
  *   1. IR sensor sees money falling in
@@ -12,9 +12,9 @@
  *   8. VL53L0X measures how full the vault is
  *   9. LCD shows "Terima kasih!" + the amount the AI read (from server.py GET /lcd)
  * The LCD works without Wi-Fi too: then it shows the steps and "Terima kasih!" without an amount.
- * The MPU6050 is read the whole time (50 Hz) and summarised once per second. Type "f" to print
- * those rows as "[FEAT] {...}" and "r" for the raw samples; record.py uses both to record the
- * Stage 3 dataset.
+ * The MPU6050 is read the whole time (50 Hz) and summarised once per second. The 10 features are
+ * posted over Wi-Fi to server.py for Random Forest inference. Type "f" to print those rows as
+ * "[FEAT] {...}" and "r" for raw samples when recording the Stage 3 dataset.
  *
  * Board: "ESP32 Dev Module" (or "DOIT ESP32 DEVKIT V1"). NOT "AI Thinker ESP32-CAM".
  * Libraries (Library Manager): ESP32Servo, VL53L0X (by Pololu),
@@ -37,8 +37,8 @@
  *   f = [FEAT] rows (1/s, for scikit-learn)           r = [RAW] rows (50/s, for Edge Impulse)
  *   t = LCD test (shows a fake "Rp10.000" thank-you screen)
  *   a number (e.g. 150) = move the servo there.
- * record.py turns f and r on by itself (close the Serial Monitor first). While f or r is on, the
- * box does not call server.py (an HTTP call would pause the MPU sampling and leave gaps in the data).
+ * record.py turns f and r on by itself (close the Serial Monitor first). While f or r is on, HTTP
+ * polling and MPU inference are paused so dataset capture stays isolated from network work.
  */
 
 #include <Wire.h>
@@ -47,6 +47,9 @@
 #include <ESP32Servo.h>
 #include <VL53L0X.h>
 #include <LiquidCrystal_I2C.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/task.h>
 
 // ---------- Wi-Fi + AI server (same values as cam.ino) ----------
 // Leave WIFI_SSID empty ("") to run without Wi-Fi: the LCD then never shows an amount.
@@ -155,6 +158,25 @@ struct Window {
 } win;
 unsigned long lastSample = 0, lastWindow = 0;
 
+struct MpuFeatureRow {
+  float mean[3];
+  float sd[3];
+  float accMax, accMin, gyroMax, gyroMean;
+};
+QueueHandle_t mpuFeatureQueue = nullptr;
+
+void queueMpuFeatures(const float mean[3], const float sd[3], bool servo) {
+  if (!mpuFeatureQueue || !WIFI_SSID[0] || WiFi.status() != WL_CONNECTED || servo || featSerial || rawSerial) return;
+  MpuFeatureRow row = {{mean[0], mean[1], mean[2]}, {sd[0], sd[1], sd[2]},
+                       win.accMax, win.accMin, win.gyroMax, win.gyroSum / win.n};
+  if (xQueueSend(mpuFeatureQueue, &row, 0) != pdTRUE) {
+    // Keep the newest one-second window if a slow/unavailable server fills the tiny queue.
+    MpuFeatureRow discarded;
+    xQueueReceive(mpuFeatureQueue, &discarded, 0);
+    xQueueSend(mpuFeatureQueue, &row, 0);
+  }
+}
+
 void sampleMotion() {
   if (!hasMpu || millis() - lastSample < 20) return;
   lastSample = millis();
@@ -184,6 +206,7 @@ void motionWindow() {
     sd[i] = sqrtf(max(0.0f, win.sq[i] / win.n - mean[i] * mean[i]));
   }
   bool servo = millis() < servoBusyUntil;   // our own servo shook the box: not real data
+  queueMpuFeatures(mean, sd, servo);
   if (featSerial) {
     Serial.printf("[FEAT] {\"mean_x\":%.5f,\"mean_y\":%.5f,\"mean_z\":%.5f,\"std_x\":%.5f,\"std_y\":%.5f,\"std_z\":%.5f,"
                   "\"acc_max\":%.5f,\"acc_min\":%.5f,\"gyro_max\":%.3f,\"gyro_mean\":%.3f,\"servo\":%s}\n",
@@ -295,6 +318,54 @@ bool fetchLcd(long& seq, String& status, long& total, long& sum) {
   return ok;
 }
 
+void mpuHttpWorker(void* parameter) {
+  MpuFeatureRow row;
+  for (;;) {
+    if (xQueueReceive(mpuFeatureQueue, &row, portMAX_DELAY) != pdTRUE) continue;
+    if (WiFi.status() != WL_CONNECTED) continue;
+
+    String body = "{\"mean_x\":" + String(row.mean[0], 5)
+                + ",\"mean_y\":" + String(row.mean[1], 5)
+                + ",\"mean_z\":" + String(row.mean[2], 5)
+                + ",\"std_x\":" + String(row.sd[0], 5)
+                + ",\"std_y\":" + String(row.sd[1], 5)
+                + ",\"std_z\":" + String(row.sd[2], 5)
+                + ",\"acc_max\":" + String(row.accMax, 5)
+                + ",\"acc_min\":" + String(row.accMin, 5)
+                + ",\"gyro_max\":" + String(row.gyroMax, 3)
+                + ",\"gyro_mean\":" + String(row.gyroMean, 3) + "}";
+
+    HTTPClient http;
+    http.setConnectTimeout(700);
+    http.setTimeout(1500);
+    http.begin(String(SERVER) + "/mpu/predict");
+    http.addHeader("Content-Type", "application/json");
+    int code = http.POST(body);
+    if (code == 200) {
+      String result = http.getString();
+      Serial.printf("[AI MPU] %s\n", result.c_str());
+    } else {
+      Serial.printf("[AI MPU] HTTP %d\n", code);
+    }
+    http.end();
+  }
+}
+
+void startMpuHttpWorker() {
+  if (!WIFI_SSID[0]) return;
+  mpuFeatureQueue = xQueueCreate(2, sizeof(MpuFeatureRow));
+  if (!mpuFeatureQueue) {
+    Serial.println("[AI MPU] gagal membuat antrean HTTP");
+    return;
+  }
+  BaseType_t started = xTaskCreate(mpuHttpWorker, "mpuHttp", 8192, nullptr, 1, nullptr);
+  if (started != pdPASS) {
+    vQueueDelete(mpuFeatureQueue);
+    mpuFeatureQueue = nullptr;
+    Serial.println("[AI MPU] gagal menjalankan worker HTTP");
+  }
+}
+
 // ---------- Donation flow ----------
 State state = IDLE;
 unsigned long stateAt = 0, lastActivity = 0;
@@ -369,8 +440,8 @@ void serverTick() {
   }
   if (state != IDLE) return;
 
-  // Recording a dataset (record.py turned f/r on): no HTTP calls, they block the loop for up to
-  // ~1.7 s and the MPU would miss samples. The LCD then just says thank you after the timeout.
+  // Recording a dataset (record.py turned f/r on): no LCD HTTP polling; a blocking call here would
+  // pause the 50 Hz MPU sampling. MPU inference normally uses its own background HTTP worker.
   bool recording = featSerial || rawSerial;
 
   long seq, total, sum;
@@ -496,8 +567,9 @@ void setup() {
   tray.write(TRAY_FLAT);
   lcdBegin();
   wifiBegin();
+  startMpuHttpWorker();
 
-  Serial.println("\nKotak Amal Cerdas - basic controller (IR -> LED -> photo -> servo -> LED off)");
+  Serial.println("\nKotak Amal Cerdas - HTTP AI (money photo + MPU features -> server.py)");
   selfCheck(true);
   takeIrHit();                              // forget anything seen while booting
   stateAt = millis();

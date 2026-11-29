@@ -1,7 +1,7 @@
 """
 Hapus kolom "orang" dari semua CSV dataset (dijalankan SEKALI saja).
 
-    python hapus_kolom_orang.py
+    python scripts/hapus_kolom_orang.py
 
 File yang diproses:
     data/Normal.csv, data/Diguncang.csv, data/Diangkat.csv, data/Terguling.csv
@@ -49,7 +49,7 @@ def proses(path):
 
 def main():
     p = argparse.ArgumentParser(description="Hapus kolom orang dari dataset")
-    p.add_argument("--folder", default="data")
+    p.add_argument("--folder", default=str(Path(__file__).resolve().parents[1] / "data"))
     a = p.parse_args()
 
     folder = Path(a.folder)

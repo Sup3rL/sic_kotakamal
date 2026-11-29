@@ -1,7 +1,7 @@
 """
 Hapus satu sesi yang sudah tersimpan (misal ketahuan salah label setelah dicek).
 
-    python hapus_sesi.py s05
+    python scripts/hapus_sesi.py s05
 
 Baris dengan sesi itu dibuang dari data/<Label>.csv, data/raw/<Label>.csv, dan data/logbook.csv.
 Salinan file sebelum dihapus disimpan dulu sebagai *.bak (kalau salah hapus, rename balik).
@@ -37,7 +37,7 @@ def buang(path, sesi):
 def main():
     p = argparse.ArgumentParser(description="Hapus satu sesi dari dataset")
     p.add_argument("sesi")
-    p.add_argument("--folder", default="data")
+    p.add_argument("--folder", default=str(Path(__file__).resolve().parents[1] / "data"))
     a = p.parse_args()
     folder = Path(a.folder)
 

@@ -1,0 +1,190 @@
+{
+  "model": "RandomForestClassifier",
+  "dataset": "C:\\Users\\mutaq\\Documents\\code\\SIC\\sic_kotakamal\\data_bersih",
+  "validation": "3-fold StratifiedGroupKFold grouped by recording session",
+  "features": [
+    "mean_x",
+    "mean_y",
+    "mean_z",
+    "std_x",
+    "std_y",
+    "std_z",
+    "acc_max",
+    "acc_min",
+    "gyro_max",
+    "gyro_mean"
+  ],
+  "classes": [
+    "Normal",
+    "Diguncang",
+    "Diangkat",
+    "Terguling"
+  ],
+  "rows": 636,
+  "rows_per_class": {
+    "Normal": 128,
+    "Diguncang": 169,
+    "Diangkat": 170,
+    "Terguling": 169
+  },
+  "unique_sessions": [
+    "s01",
+    "s02",
+    "s03",
+    "s04",
+    "s05",
+    "s06",
+    "s07",
+    "s08",
+    "s09",
+    "s10",
+    "s11",
+    "s12"
+  ],
+  "folds": [
+    {
+      "fold": 1,
+      "train_sessions": [
+        "s02",
+        "s03",
+        "s05",
+        "s06",
+        "s07",
+        "s08",
+        "s11",
+        "s12"
+      ],
+      "test_sessions": [
+        "s01",
+        "s04",
+        "s09",
+        "s10"
+      ],
+      "accuracy": 0.9146919431279621,
+      "test_rows": 211
+    },
+    {
+      "fold": 2,
+      "train_sessions": [
+        "s01",
+        "s02",
+        "s04",
+        "s05",
+        "s08",
+        "s09",
+        "s10",
+        "s11"
+      ],
+      "test_sessions": [
+        "s03",
+        "s06",
+        "s07",
+        "s12"
+      ],
+      "accuracy": 0.8450704225352113,
+      "test_rows": 213
+    },
+    {
+      "fold": 3,
+      "train_sessions": [
+        "s01",
+        "s03",
+        "s04",
+        "s06",
+        "s07",
+        "s09",
+        "s10",
+        "s12"
+      ],
+      "test_sessions": [
+        "s02",
+        "s05",
+        "s08",
+        "s11"
+      ],
+      "accuracy": 0.9339622641509434,
+      "test_rows": 212
+    }
+  ],
+  "out_of_fold": {
+    "accuracy": 0.8977987421383647,
+    "macro_precision": 0.9000354132117192,
+    "macro_recall": 0.9020726374869474,
+    "macro_f1": 0.9004803750852828,
+    "weighted_f1": 0.8974952858863778,
+    "classification_report": {
+      "Normal": {
+        "precision": 0.9253731343283582,
+        "recall": 0.96875,
+        "f1-score": 0.9465648854961832,
+        "support": 128.0
+      },
+      "Diguncang": {
+        "precision": 0.8518518518518519,
+        "recall": 0.8165680473372781,
+        "f1-score": 0.8338368580060423,
+        "support": 169.0
+      },
+      "Diangkat": {
+        "precision": 0.8666666666666667,
+        "recall": 0.9176470588235294,
+        "f1-score": 0.8914285714285715,
+        "support": 170.0
+      },
+      "Terguling": {
+        "precision": 0.95625,
+        "recall": 0.9053254437869822,
+        "f1-score": 0.9300911854103343,
+        "support": 169.0
+      },
+      "accuracy": 0.8977987421383647,
+      "macro avg": {
+        "precision": 0.9000354132117192,
+        "recall": 0.9020726374869474,
+        "f1-score": 0.9004803750852828,
+        "support": 636.0
+      },
+      "weighted avg": {
+        "precision": 0.8983495400791294,
+        "recall": 0.8977987421383647,
+        "f1-score": 0.8974952858863778,
+        "support": 636.0
+      }
+    },
+    "confusion_matrix_labels_order": [
+      "Normal",
+      "Diguncang",
+      "Diangkat",
+      "Terguling"
+    ],
+    "confusion_matrix": [
+      [
+        124,
+        2,
+        2,
+        0
+      ],
+      [
+        4,
+        138,
+        20,
+        7
+      ],
+      [
+        4,
+        10,
+        156,
+        0
+      ],
+      [
+        2,
+        12,
+        2,
+        153
+      ]
+    ]
+  },
+  "data_limitations": "All sessions were recorded by one person in a controlled setting; evaluation estimates performance on unseen sessions from that recorder.",
+  "created_at_utc": "2026-11-28T07:44:53.152748+00:00",
+  "scikit_learn_version": "1.9.0"
+}

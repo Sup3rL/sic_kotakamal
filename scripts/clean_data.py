@@ -2,7 +2,7 @@
 Kotak Amal Cerdas - cleaning dataset gerakan (tahap "Clean data" + validasi label).
 
     pip install pandas          (sekali saja)
-    python clean_data.py
+    python scripts/clean_data.py
 
 Input  : data/<Label>.csv        (fitur per detik, dari record.py)
          data/raw/<Label>.csv    (data mentah 50 Hz)
@@ -54,7 +54,8 @@ FITUR = ["mean_x", "mean_y", "mean_z", "std_x", "std_y", "std_z",
 RAW = ["timestamp", "ax", "ay", "az", "gx", "gy", "gz"]
 INFO = ["label", "sesi", "isi"]
 
-ASAL, HASIL = Path("data"), Path("data_bersih")
+ROOT = Path(__file__).resolve().parents[1]
+ASAL, HASIL = ROOT / "data", ROOT / "data_bersih"
 
 
 def baca_csv(path):

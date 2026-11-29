@@ -8,9 +8,9 @@ Semua sesi dengan label yang sama masuk ke SATU file:
 Tiap baris tetap punya kolom sesi dan isi -> sesi dipakai untuk split train/test per sesi.
 
 Cara pakai (TUTUP Serial Monitor Arduino IDE dulu!), dari terminal VS Code di folder ini:
-    python record.py COM7 Diguncang s01 kosong
-    python record.py COM7 Normal s02 penuh --durasi 60
-    python record.py COM7 Normal s00 kosong --durasi 10 --uji      # uji coba: tidak disimpan
+    python scripts/record.py COM7 Diguncang s01 kosong
+    python scripts/record.py COM7 Normal s02 penuh --durasi 60
+    python scripts/record.py COM7 Normal s00 kosong --durasi 10 --uji      # uji coba: tidak disimpan
 
 Argumen:
     port      : port ESP32 (Arduino IDE -> Tools -> Port), mis. COM7
@@ -24,7 +24,7 @@ Argumen:
 Setelah rekaman selesai, script bertanya "Simpan sesi ini?". Enter = simpan, n = buang
 (misal gerakannya salah). Sesi yang sudah tersimpan bisa dihapus dengan hapus_sesi.py.
 
-Butuh esp.ino versi yang punya perintah "f" (fitur) dan "r" (raw).
+Butuh firmware/esp32_main/esp.ino yang punya perintah "f" (fitur) dan "r" (raw).
 """
 import argparse
 import csv
@@ -149,7 +149,7 @@ def main():
     p.add_argument("sesi")
     p.add_argument("isi", choices=ISI)
     p.add_argument("--durasi", type=int, default=90, help="lama rekam (detik), default 90")
-    p.add_argument("--folder", default="data")
+    p.add_argument("--folder", default=str(Path(__file__).resolve().parents[1] / "data"))
     p.add_argument("--uji", action="store_true", help="uji coba, tidak disimpan")
     p.add_argument("--tanpa-raw", action="store_true", help="jangan simpan data mentah Edge Impulse")
     a = p.parse_args()
@@ -178,11 +178,11 @@ def main():
     feat_on, raw_on = nyalakan(ser, pakai_raw)
     if not feat_on:
         ser.close()
-        sys.exit("Tidak ada data [FEAT] dari ESP32. Cek: esp.ino sudah di-upload? "
+        sys.exit("Tidak ada data [FEAT] dari ESP32. Cek firmware/esp32_main/esp.ino sudah di-upload? "
                  "MPU6050 terbaca (OK di self-check)?")
     if not raw_on:
         ser.close()
-        sys.exit("Data [RAW] tidak muncul. Upload esp.ino versi terbaru (yang punya perintah 'r'), "
+        sys.exit("Data [RAW] tidak muncul. Upload firmware/esp32_main/esp.ino versi terbaru (yang punya perintah 'r'), "
                  "atau jalankan dengan --tanpa-raw.")
 
     judul = "UJI COBA (tidak disimpan) | " if a.uji else ""

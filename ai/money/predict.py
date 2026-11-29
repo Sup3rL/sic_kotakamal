@@ -8,7 +8,7 @@ Command line:
     .venv/Scripts/python predict.py folder_foto/ --save hasil/      # simpan foto berkotak
 
 Dari kode Python lain (mis. server FastAPI):
-    from predict import MoneyDetector
+    from ai.money.predict import MoneyDetector
     det = MoneyDetector()                      # default: models/uang_v2.onnx di CPU
     hasil = det.predict("foto.jpg")            # path, bytes JPEG, array BGR, atau PIL.Image
     hasil["status"]   # "ok" | "ragu" | "kosong"

@@ -20,6 +20,6 @@ echo [3/3] Install dependency ...
 
 echo.
 echo Selesai. Cara pakai:
-echo   .venv\Scripts\python predict.py ..\photos\top --save hasil
-echo   .venv\Scripts\python predict.py foto.jpg
+echo   .venv\Scripts\python money\predict.py ..\photos\top --save hasil
+echo   .venv\Scripts\python money\predict.py foto.jpg
 pause
