@@ -169,3 +169,6 @@ Dokumen alur pengumpulan dan cleaning dataset: docs/Alur_Pengumpulan_dan_Cleanin
 - Jangan commit `.env`, `firmware/**/config.h`, dataset, model, atau API key.
 - Pin firmware utama ada di firmware/esp32_main/esp.ino; pin uji IR ada di firmware/tests/ir_test.ino.
 - Utamakan yang selesai sebelum 14 Desember 2026.
+
+
+ai/.venv/bin/python server.py

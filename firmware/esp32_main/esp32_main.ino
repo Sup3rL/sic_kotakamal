@@ -54,15 +54,15 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
+#include <esp_system.h>
 
 // ---------- Wi-Fi + AI server (same values as cam.ino) ----------
 // Leave WIFI_SSID empty ("") to run without Wi-Fi: the LCD then never shows an amount.
 const char* WIFI_SSID = "yey";
 const char* WIFI_PASS = "12121212";
-const char* SERVER    = "http://172.22.9.175:8000";
-
+const char* SERVER    = "http://10.177.86.180:8000";
 // Enum types must be declared before Arduino generates function prototypes.
-enum State { IDLE, COLLECTING, CAPTURING, DUMPING, RETURNING };
+enum State { IDLE, COLLECTING, CAPTURING, CLOSING, DUMPING, RETURNING };
 enum MpuAlarm { ALARM_NONE, ALARM_SHAKE, ALARM_LIFT, ALARM_TIP };
 
 // ---------- Pins ----------
@@ -82,12 +82,14 @@ const bool BUZZER_ACTIVE_LOW = false;
 // ---------- Tuning ----------
 const int TRAY_FLAT = 150;                  // calibrated on Uno's servo: tray level
 const int TRAY_DUMP = 90;                   // calibrated: tray tipped (this servo turns the other way)
-const int SLOT_OPEN  = 0;                   // calibrate: slot-cover servo open (accepting money)
-const int SLOT_CLOSE = 90;                  // calibrate: slot-cover servo closed when tray lifts
+const int SLOT_OPEN  = 23;                   // calibrate: slot-cover servo open (accepting money)
+const int SLOT_CLOSE = 0;                  // calibrate: slot-cover servo closed when tray lifts
 const unsigned long QUIET_MS       = 1500;  // nothing fell past the IR for this long = donor is done
 const unsigned long SETTLE_MS      = 400;   // extra time for a rolling coin to stop
 const unsigned long MAX_COLLECT_MS = 8000;  // never wait longer than this before taking the photo
 const unsigned long CAPTURE_MS     = 1000;  // time the camera needs after the trigger to grab the picture
+const unsigned long SLOT_MOVE_MS   = 400;   // slot servo moves first, so both servos never start together
+const unsigned long TRIGGER_MS     = 200;   // trigger pulse length (the camera polls the pin)
 const unsigned long DUMP_HOLD_MS   = 1000;  // how long the tray stays tipped
 const unsigned long RETURN_MS      = 700;   // time for the tray to get back level before the LED goes off
 const int VAULT_EMPTY_MM = 175;             // calibrated: VL53L0X reading with an empty vault
@@ -233,9 +235,9 @@ void buzzerTick() {
 
 // ---------- Camera trigger (one-way wire: the ESP32 cannot see whether the photo worked) ----------
 void triggerCamera() {
-  digitalWrite(PIN_TRIGGER, HIGH); delay(50); digitalWrite(PIN_TRIGGER, LOW);
+  digitalWrite(PIN_TRIGGER, HIGH); delay(TRIGGER_MS); digitalWrite(PIN_TRIGGER, LOW);
   Serial.println("[CAMERA] trigger sent on GPIO 27 -> the camera takes a photo now "
-                 "(check the photo_receiver.py window on the laptop)");
+                 "(check the server.py window on the laptop)");
 }
 
 // ---------- I2C helpers ----------
@@ -509,10 +511,18 @@ void startCycle(const char* why) {
   setState(COLLECTING);
 }
 
+// Closes the slot cover first; donationFlow() tilts the tray SLOT_MOVE_MS later.
+void beginDump() {
+  servoBusyUntil = millis() + SLOT_MOVE_MS + DUMP_HOLD_MS + RETURN_MS + 800;
+  setSlotClosed(true);
+  setState(CLOSING);
+}
+
 void donationFlow() {
   unsigned long dt = millis() - stateAt;
   switch (state) {
     case IDLE:
+      if (millis() < servoBusyUntil) { takeIrHit(); break; }   // our own servo can trip the IR: not money
       if (takeIrHit() && dt > 500) startCycle("money detected");
       break;
 
@@ -529,10 +539,14 @@ void donationFlow() {
 
     case CAPTURING:                         // step 5: give the camera time to grab the picture
       if (dt >= CAPTURE_MS) {
-        setSlotClosed(true);                // close top slot before lifting the tray
+        beginDump();                        // step 6: close the slot, then tilt the tray
+      }
+      break;
+
+    case CLOSING:                           // slot cover has moved: now tilt the tray
+      if (dt >= SLOT_MOVE_MS) {
         Serial.printf("[SERVO]  tilting tray to %d deg\n", TRAY_DUMP);
-        servoBusyUntil = millis() + DUMP_HOLD_MS + RETURN_MS + 800;
-        tray.write(TRAY_DUMP);              // step 6: servo tilts the tray
+        tray.write(TRAY_DUMP);
         setState(DUMPING);
       }
       break;
@@ -668,11 +682,7 @@ void serialCommands() {
   if (c == 'c' && idle) startCycle("manual cycle (c)");
   if (c == 'p') triggerCamera();
   if (c == 'd' && idle) {                   // tilt the tray once (slot closes while tilting)
-    setSlotClosed(true);
-    Serial.printf("[SERVO]  tilting tray to %d deg\n", TRAY_DUMP);
-    servoBusyUntil = millis() + DUMP_HOLD_MS + RETURN_MS + 800;
-    tray.write(TRAY_DUMP);
-    setState(DUMPING);
+    beginDump();
   }
   if (c == 'g' && idle) {
     servoBusyUntil = millis() + 800;
@@ -702,6 +712,10 @@ void vaultLive() {
 void setup() {
   Serial.begin(115200);
   delay(300);
+  esp_reset_reason_t why = esp_reset_reason();
+  Serial.printf("\n[BOOT]   reset reason %d%s\n", (int)why,
+                why == ESP_RST_BROWNOUT ? "  <- BROWNOUT: supply voltage dropped (servo current?)" :
+                (why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT) ? "  <- CRASH/WATCHDOG" : "");
   // Set relay & buzzer to OFF before making them outputs, so they don't trigger at boot
   digitalWrite(PIN_RELAY, RELAY_ACTIVE_LOW ? HIGH : LOW);
   pinMode(PIN_RELAY, OUTPUT);

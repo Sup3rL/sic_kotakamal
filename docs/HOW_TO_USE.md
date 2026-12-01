@@ -187,6 +187,23 @@ Perintah `train.py` memperbarui `ai/mpu6050/models/mpu6050_rf.joblib` dan lapora
    confidence, 10 fitur terakhir, riwayat 15 prediksi) dan **AI Nominal Uang (Kamera)** + foto
    terakhir (live update tiap 1 detik via `/dashboard.json`).
 
+### Mengatur kamera (kecerahan, eksposur, dll.)
+
+Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan tersimpan walau kamera dimatikan.
+
+| Perintah | Fungsi |
+|---|---|
+| `help` / `show` | daftar pengaturan dengan/tanpa penjelasan |
+| `c` | ambil dan kirim foto |
+| `reset` | kembali ke nilai bawaan |
+| `brightness`, `contrast`, `saturation`, `level` + `-2..2` | kecerahan, kontras, warna, bias eksposur otomatis |
+| `exposure 0..1200`, `gain 0..30` | eksposur/gain manual (mode otomatis ikut mati) |
+| `autoexp 1`, `autogain 1` | kembali ke otomatis |
+| `wb 0..4` | 0 otomatis, 1 cerah, 2 mendung, 3 kantor, 4 rumah |
+| `quality 10..40` | kualitas JPEG (kecil = lebih tajam, file lebih besar) |
+| `flip 0/1`, `mirror 0/1`, `flash 0/1` | balik vertikal, cermin, lampu flash |
+| `delay 0..500` | jeda (ms) sebelum foto |
+
 ---
 
 ## 9. Lokasi hasil
