@@ -20,6 +20,7 @@ firmware/
 photos/                    Foto kamera
 scripts/                   Rekam, cleaning, dan utilitas CSV
 server.py                  Server deteksi uang + klasifikasi MPU melalui HTTP
+dashboard.py               Dashboard Streamlit (live dari server.py atau mode simulasi) + AI Assistant opsional
 photo_receiver.py          Receiver foto lama tanpa deteksi
 ```
 
@@ -39,6 +40,16 @@ Untuk prediksi live, jalankan `server.py`. ESP32 main mengirim fitur MPU setiap 
 tidak perlu menjalankan prediksi melalui Serial. Pastikan firmware `firmware/esp32_main/esp.ino`
 sudah diunggah dan alamat `SERVER` menunjuk ke IP laptop. Hasil muncul di terminal server dan
 `http://localhost:8000/mpu/latest`. Prediksi belum mengendalikan aktuator ESP32.
+
+## Dashboard Streamlit
+
+```bash
+python -m streamlit run dashboard.py
+```
+
+Pilih **Live (server.py)** untuk membaca prediksi dari `server.py` (`GET /dashboard.json`), atau **Simulasi**
+untuk memutar ulang data sensor asli dari `data_bersih/` tanpa ESP32, server, MQTT, maupun internet.
+Tab yang tersedia: Monitoring real-time, Histori, Donasi, Evaluasi Model, dan AI Assistant (Gemini/Ollama, opsional).
 
 ## Panduan
 

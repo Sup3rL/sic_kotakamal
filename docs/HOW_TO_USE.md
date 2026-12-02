@@ -37,6 +37,7 @@ sic_kotakamal/
 ├── docs/                          # panduan, alur data, laporan, dan guideline
 ├── photo_receiver.py  # (lama) hanya terima foto — GANTI ke server.py
 ├── server.py          # server AI: terima foto + deteksi otomatis
+├── dashboard.py       # dashboard Streamlit (live / simulasi) + AI Assistant opsional
 ├── ai/
 │   ├── money/
 │   │   ├── predict.py  # deteksi uang dari foto
@@ -203,6 +204,54 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
 | `quality 10..40` | kualitas JPEG (kecil = lebih tajam, file lebih besar) |
 | `flip 0/1`, `mirror 0/1`, `flash 0/1` | balik vertikal, cermin, lampu flash |
 | `delay 0..500` | jeda (ms) sebelum foto |
+
+---
+
+## 8a. Dashboard Streamlit (`dashboard.py`)
+
+Dashboard memenuhi bagian G guideline: data sensor real-time, hasil prediksi, grafik historis, dan bisa jalan
+tanpa MQTT (mode simulasi). Jalankan dari **root repository** di terminal kedua (server tetap jalan di terminal pertama):
+
+```bash
+ai/.venv/bin/python -m streamlit run dashboard.py        # Linux
+ai\.venv\Scripts\python -m streamlit run dashboard.py    # Windows
+```
+
+Browser terbuka di `http://localhost:8501`. Pengaturan di sidebar:
+
+| Pengaturan | Fungsi |
+|---|---|
+| **Sumber data: Live (server.py)** | Membaca `GET /dashboard.json` dari `server.py` (default `http://localhost:8000`) setiap 1–5 detik |
+| **Sumber data: Simulasi** | Tanpa ESP32/server/internet. Satu baris nyata diambil dari `data_bersih/<Label>.csv` tiap tick lalu diprediksi model yang sama. Skenario bisa `Acak` atau dipilih per kelas |
+| **Jalankan** | Menjeda/melanjutkan pembaruan otomatis |
+| **Penyedia LLM** | `Nonaktif` (default), `Gemini API`, atau `Ollama (lokal)` |
+
+Tab dashboard:
+
+- **Monitoring**: kelas prediksi, confidence, probabilitas per kelas, 10 fitur MPU6050, grafik berjalan
+  `acc_max`/`gyro_max`, dan status buzzer/LCD. Status alarm meniru aturan firmware (kelas non-Normal
+  dengan confidence ≥ 0,65 dua detik berturut-turut; mati setelah Normal dua detik berturut-turut).
+- **Histori**: timeline kelas + confidence, jumlah prediksi per kelas, tren `acc_max`, tabel dan unduhan CSV.
+  Sumber bisa riwayat sesi dashboard atau `hasil/mpu_log.txt` dari server.
+- **Donasi**: total terkumpul, hasil deteksi uang terakhir, foto terakhir, dan grafik kumulatif dari `hasil/log.txt`.
+- **Evaluasi Model**: accuracy, precision, recall, F1, confusion matrix, akurasi per fold, dan kepentingan fitur
+  dari `ai/mpu6050/models/mpu6050_rf_evaluation.json`.
+- **AI Assistant (opsional)**: pertanyaan bahasa alami tentang kondisi kotak. LLM hanya menerima konteks yang
+  ditampilkan di expander *Konteks yang dikirim ke LLM*; jika LLM nonaktif atau gagal, dashboard memberi
+  ringkasan otomatis dari data yang sama.
+
+API key Gemini **jangan** ditulis di kode. Pakai variabel lingkungan sebelum menjalankan Streamlit:
+
+```bash
+export GEMINI_API_KEY=...          # Linux
+```
+
+```powershell
+$env:GEMINI_API_KEY="..."          # Windows PowerShell
+```
+
+atau buat `.streamlit/secrets.toml` berisi `GEMINI_API_KEY = "..."` (file ini sudah masuk `.gitignore`).
+Untuk Ollama: jalankan `ollama pull llama3.2` lalu pilih `Ollama (lokal)`.
 
 ---
 

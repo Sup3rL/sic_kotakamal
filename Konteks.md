@@ -125,7 +125,7 @@ Dataset scikit-learn menggunakan sepuluh fitur per detik dari data_bersih/<Label
 - [x] Hasil evaluasi data bersih: accuracy 89,8%, macro F1 90,0%; confusion matrix tersimpan di ai/mpu6050/models/mpu6050_rf_evaluation.json
 - [ ] Uji inferensi MPU melalui HTTP/Wi-Fi dengan ESP32 dan MPU6050 di perangkat
 - [ ] Kirim hasil prediksi kembali ke ESP32 untuk respons aktuator
-- [ ] Dashboard Streamlit: sensor real-time, prediksi, grafik historis, dan simulation mode
+- [x] Dashboard Streamlit (`dashboard.py`): sensor real-time, prediksi, grafik historis, evaluasi model, simulation mode, AI Assistant LLM opsional
 - [ ] Validasi tambahan dengan operator/sesi baru dan dokumentasikan skenario uji
 - [ ] Laporan akhir .docx dan video demo 3-7 menit
 

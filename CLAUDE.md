@@ -12,6 +12,7 @@ Baca [Konteks.md](Konteks.md) untuk desain dan status proyek, [README.md](README
 - `ai/mpu6050/train.py`: latih dan evaluasi Random Forest dari `data_bersih/*.csv`, dengan split berdasarkan sesi.
 - `ai/mpu6050/predict.py`: loader dan fungsi inferensi MPU6050 yang dipakai endpoint HTTP server.
 - `ai/mpu6050/models/`: model MPU6050 dan laporan evaluasi.
+- `dashboard.py`: dashboard Streamlit; mode Live membaca `GET /dashboard.json` dari `server.py`, mode Simulasi memutar ulang `data_bersih/` dengan model yang sama; AI Assistant LLM opsional (key dari env `GEMINI_API_KEY`).
 - `server.py`: terima foto ESP32-CAM untuk deteksi uang dan fitur MPU dari ESP32 utama untuk klasifikasi gerakan.
 
 ## Aturan kerja
