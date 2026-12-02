@@ -1,6 +1,6 @@
 # AI Kotak Amal (lokal, untuk uji coba)
 
-Deteksi nominal uang Rupiah dari foto. `server.py` memakai `money/models/uang_kertas_v2.onnx`
+Deteksi nominal uang Rupiah dari foto. `server.py` memakai `money/models/uang_kertas_kotak_v1.onnx`
 (7 kelas uang kertas k1000..k100000; koin tidak dibaca kamera). Default CLI/`MoneyDetector()` tanpa
 argumen masih `uang_v2.onnx` (12 kelas: kertas, koin, lain). Implementasi memakai **onnxruntime** saja (tanpa
 ultralytics/torch), jadi install cepat dan hemat RAM/disk — cocok untuk laptop server CPU.
