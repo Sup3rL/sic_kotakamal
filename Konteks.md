@@ -35,7 +35,7 @@ repo) dan folder `docs/`. Diperbarui 2 Desember 2026 sesuai isi kode di repo.
 - Tahapan: collect, clean, label, split, train/test, evaluasi.
 - Metrik: **accuracy, precision, recall/F1, confusion matrix**.
 - Pipeline: sensor → kirim data (MQTT/HTTP/Serial) → prediksi → aktuator (LED/buzzer/relay/OLED) + dashboard.
-- Dashboard: data sensor real-time, hasil prediksi, minimal 1 grafik historis, **bisa jalan dengan/tanpa MQTT** (simulation mode boleh ada, tidak wajib).
+- Dashboard: data sensor real-time, hasil prediksi, minimal 1 grafik historis, **bisa jalan tanpa MQTT (simulation mode)**.
 - Kit: ESP32, sensor, aktuator, breadboard, jumper. Biaya alat tambahan maks. Rp1.000.000.
 - LLM opsional; sistem inti harus tetap jalan tanpa LLM/internet; API key tidak boleh masuk kode/laporan.
 
@@ -57,7 +57,7 @@ repo) dan folder `docs/`. Diperbarui 2 Desember 2026 sesuai isi kode di repo.
 | Komunikasi | HTTP melalui Wi-Fi lokal: ESP32-CAM `POST /capture?cam=top`, ESP32 utama `POST /mpu/predict` dan `GET /lcd`; dashboard `GET /dashboard.json`, `GET /mpu/history`. MQTT tidak dipakai |
 | Server & inference | `server.py` (Python `http.server`, port 8000) di **laptop** menjalankan kedua model; bukan FastAPI, bukan di ESP32 |
 | Penyimpanan | File di `hasil/` (tidak di-commit): `log.txt` (deteksi uang), `mpu_log.txt`, `latest.json`, `total.json`, foto berkotak; foto asli di `photos/`. Belum ada SQLite dan belum ada antrean offline di ESP32 |
-| Dashboard | Streamlit `dashboard.py`: data live dari `server.py`, tab donasi dan evaluasi model. Tanpa mode simulasi (dihapus atas keputusan tim). Tidak memakai LLM (bagian I guideline opsional, tidak diambil) |
+| Dashboard | Streamlit `dashboard.py`: mode Live (dari `server.py`) dan Simulasi (memutar ulang `data_bersih/`), tab evaluasi model. Tidak memakai LLM (bagian I guideline opsional, tidak diambil) |
 | Kredensial | Wi-Fi dan alamat server di `firmware/*/secrets.h` (diabaikan git; template `secrets.example.h`). Password lama masih ada di riwayat git repo publik, jadi password hotspot sebaiknya diganti |
 
 ### Sudah dikonfirmasi tim (tidak perlu diubah)
@@ -100,7 +100,7 @@ firmware/esp32_main/esp32_main.ino  # ESP32 utama (+ secrets.example.h)
 firmware/esp32_cam/esp32_cam.ino    # ESP32-CAM: foto saat trigger, HTTP POST ke server (+ secrets.example.h)
 scripts/                         # record, clean_data, uji_skenario, hapus_sesi, hapus_kolom_orang
 server.py                        # server HTTP: deteksi uang + klasifikasi MPU + endpoint dashboard
-dashboard.py                     # dashboard Streamlit (data live dari server.py)
+dashboard.py                     # dashboard Streamlit (live dari server.py / simulasi)
 photos/                          # foto hasil capture
 ```
 
@@ -121,7 +121,7 @@ membaca respons prediksi, lalu mengendalikan buzzer dan LCD.
 - [x] Hasil evaluasi data bersih: accuracy 89,8%, macro F1 90,0%; confusion matrix tersimpan di ai/mpu6050/models/mpu6050_rf_evaluation.json
 - [x] Inferensi MPU lewat HTTP/Wi-Fi sudah berjalan di perangkat (`hasil/mpu_log.txt` berisi ±10 ribu prediksi live sejak 30 Nov)
 - [x] Hasil prediksi dikirim balik ke ESP32: buzzer dan LCD bereaksi
-- [x] Dashboard Streamlit (`dashboard.py`): sensor real-time, prediksi, grafik historis, evaluasi model (tanpa LLM, tanpa mode simulasi)
+- [x] Dashboard Streamlit (`dashboard.py`): sensor real-time, prediksi, grafik historis, simulation mode, evaluasi model (tanpa LLM)
 - [x] Kredensial Wi-Fi dipindah ke `secrets.h` (git-ignored)
 - [x] Skema rangkaian (`docs/Skema_Rangkaian.*`), draf laporan .docx, naskah video, script uji skenario
 - [ ] Jalankan `scripts/uji_skenario.py` di perangkat, isi tabel pengujian (bagian H) + foto/video bukti
@@ -170,4 +170,5 @@ Dokumen alur pengumpulan dan cleaning dataset: docs/Alur_Pengumpulan_dan_Cleanin
 - Utamakan yang selesai sebelum 14 Desember 2026.
 
 
-ai/.venv/bin/python server.py
+cd ai && .venv/bin/python ../server.py
+ai/.venv/bin/streamlit run dashboard.py
