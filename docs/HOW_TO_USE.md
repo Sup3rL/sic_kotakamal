@@ -10,7 +10,7 @@ gerakan MPU6050 dari fitur sensor. Instruksi tersedia untuk **Linux (Arch)** dan
 ```
 Deteksi uang:
 ESP32-CAM foto → POST http://<ip-laptop>:8000/capture?cam=top
-   → server.py → model uang kertas (uang_kertas_kotak_v1.onnx) → simpan hasil foto dan log
+   → server.py → model uang kertas (uang_kertas_kotak_v2.onnx) → simpan hasil foto dan log
 
 Klasifikasi MPU6050:
 MPU6050 → ESP32 main → HTTP POST /mpu/predict lewat Wi-Fi
@@ -39,7 +39,7 @@ sic_kotakamal/
 ├── ai/
 │   ├── money/
 │   │   ├── predict.py  # deteksi uang dari foto
-│   │   └── models/     # uang_kertas_kotak_v1.onnx (dipakai server.py), uang_kertas_v2.onnx, uang_v2.onnx (12 kelas, default CLI)
+│   │   └── models/     # uang_kertas_kotak_v2.onnx (dipakai server.py), uang_kertas_kotak_v1.onnx, uang_kertas_v2.onnx, uang_v2.onnx (12 kelas, default CLI)
 │   ├── mpu6050/        # train.py, predict.py, models/*.joblib + laporan evaluasi
 │   ├── requirements.txt
 │   ├── setup.bat       # setup sekali (Windows)
@@ -313,11 +313,11 @@ foto.jpg  ->  status=ok  total=Rp10.000
    k10000  conf 0.95  yakin
 ```
 
-- `status=ok`     semua confidence ≥ 0,85 → langsung catat
-- `status=ragu`   ada yang < 0,85; belum ada fallback Gemini, jadi hasilnya belum yakin
+- `status=ok`     semua confidence ≥ 0,65 → langsung catat
+- `status=ragu`   ada yang < 0,65; belum ada fallback Gemini, jadi hasilnya belum yakin
 - `status=kosong` tidak ada uang terdeteksi
 
-Ambang yakin bisa diubah: `--thr 0.80` (default 0.85).
+Ambang yakin bisa diubah: `--thr 0.80` (default 0.65).
 
 ---
 

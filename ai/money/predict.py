@@ -26,7 +26,7 @@ import onnxruntime as ort
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_MODEL = os.path.join(HERE, "models", "uang_v2.onnx")
-DEFAULT_THR = 0.85
+DEFAULT_THR = 0.65   # di bawah ini status 'ragu' (tidak dicatat)
 DEFAULT_CONF = 0.25
 DEFAULT_IMGSZ = 640
 
@@ -96,25 +96,20 @@ class MoneyDetector:
         blob = canvas[:, :, ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255.0   # BGR->RGB, CHW, [0,1]
         out = self.sess.run(None, {self.sess.get_inputs()[0].name: blob})[0][0]          # [16, 8400]
 
-        boxes, scores, classes = [], [], []
-        for i in range(out.shape[1]):
-            row = out[:, i]
-            cls_id = int(np.argmax(row[4:]))
-            conf = float(row[4 + cls_id])
-            if conf < self.conf:
-                continue
-            cx, cy, w, h = row[0:4]
-            x1, y1, x2, y2 = cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
-            boxes.append([x1, y1, x2 - x1, y2 - y1])
-            scores.append(conf)
-            classes.append(cls_id)
-        boxes, scores, classes = map(np.asarray, (boxes, scores, classes))
+        cls_scores = out[4:]                                   # [kelas, 8400], diproses sekaligus (cepat)
+        classes = cls_scores.argmax(axis=0)
+        scores = cls_scores.max(axis=0)
+        keep_mask = scores >= self.conf
+        cx, cy, w, h = out[0:4, keep_mask]
+        boxes = np.stack([cx - w / 2, cy - h / 2, w, h], axis=1)   # x, y, lebar, tinggi (format NMS)
+        scores, classes = scores[keep_mask], classes[keep_mask]
         keep = nms(boxes, scores) if len(scores) else []
 
         items = []
         for i in keep:
-            x1, y1, x2, y2 = boxes[i]
-            x1, y1 = (x1 - left) / r, (y1 - top) / r                    # skala balik ke ukuran asli
+            x1, y1, bw, bh = boxes[i]                                   # format NMS: x, y, lebar, tinggi
+            x2, y2 = x1 + bw, y1 + bh
+            x1, y1 = (x1 - left) / r, (y1 - top) / r                   # skala balik ke ukuran asli
             x2, y2 = (x2 - left) / r, (y2 - top) / r
             kelas = self.names.get(int(classes[i]), "lain")
             items.append({
@@ -159,7 +154,7 @@ def main():
     ap = argparse.ArgumentParser(description="Deteksi nominal uang Rupiah di foto (ONNX, CPU)")
     ap.add_argument("source", nargs="+", help="file foto atau folder")
     ap.add_argument("--model", default=DEFAULT_MODEL, help="path model .onnx")
-    ap.add_argument("--thr", type=float, default=DEFAULT_THR, help="ambang yakin (0.85)")
+    ap.add_argument("--thr", type=float, default=DEFAULT_THR, help="ambang yakin (0.65)")
     ap.add_argument("--conf", type=float, default=DEFAULT_CONF, help="ambang deteksi awal (0.25)")
     ap.add_argument("--save", help="folder untuk menyimpan foto berkotak")
     args = ap.parse_args()

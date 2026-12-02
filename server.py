@@ -49,8 +49,8 @@ MPU_LOG_FILE = OUT_DIR / "mpu_log.txt"
 TOTAL_FILE = OUT_DIR / "total.json"
 LCD_CAM = "top"   # hanya kamera ini yang dihitung (kalau nanti ada "side", donasi tidak terhitung dobel)
 # Model uang kertas saja (7 kelas k1000..k100000); koin tidak dibaca kamera.
-# uang_kertas_kotak_v1 = uang_kertas_v2 yang di-fine-tune dengan foto ESP32-CAM dari kotak sendiri.
-MONEY_MODEL = HERE / "ai" / "money" / "models" / "uang_kertas_kotak_v1.onnx"
+# uang_kertas_kotak_v2 = uang_kertas_v2 yang di-fine-tune dengan ±285 foto ESP32-CAM dari kotak sendiri.
+MONEY_MODEL = HERE / "ai" / "money" / "models" / "uang_kertas_kotak_v2.onnx"
 
 _lock = threading.Lock()
 _mpu_lock = threading.Lock()
