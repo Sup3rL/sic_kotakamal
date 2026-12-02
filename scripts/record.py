@@ -24,7 +24,7 @@ Argumen:
 Setelah rekaman selesai, script bertanya "Simpan sesi ini?". Enter = simpan, n = buang
 (misal gerakannya salah). Sesi yang sudah tersimpan bisa dihapus dengan hapus_sesi.py.
 
-Butuh firmware/esp32_main/esp.ino yang punya perintah "f" (fitur) dan "r" (raw).
+Butuh firmware/esp32_main/esp32_main.ino yang punya perintah "f" (fitur) dan "r" (raw).
 """
 import argparse
 import csv
@@ -178,11 +178,11 @@ def main():
     feat_on, raw_on = nyalakan(ser, pakai_raw)
     if not feat_on:
         ser.close()
-        sys.exit("Tidak ada data [FEAT] dari ESP32. Cek firmware/esp32_main/esp.ino sudah di-upload? "
+        sys.exit("Tidak ada data [FEAT] dari ESP32. Cek firmware/esp32_main/esp32_main.ino sudah di-upload? "
                  "MPU6050 terbaca (OK di self-check)?")
     if not raw_on:
         ser.close()
-        sys.exit("Data [RAW] tidak muncul. Upload firmware/esp32_main/esp.ino versi terbaru (yang punya perintah 'r'), "
+        sys.exit("Data [RAW] tidak muncul. Upload firmware/esp32_main/esp32_main.ino versi terbaru (yang punya perintah 'r'), "
                  "atau jalankan dengan --tanpa-raw.")
 
     judul = "UJI COBA (tidak disimpan) | " if a.uji else ""

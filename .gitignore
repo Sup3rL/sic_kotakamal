@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 .venv/
 hasil/
+# Kredensial firmware (salin dari secrets.example.h)
+firmware/**/secrets.h

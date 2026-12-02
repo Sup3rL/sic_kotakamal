@@ -56,11 +56,14 @@
 #include <freertos/task.h>
 #include <esp_system.h>
 
-// ---------- Wi-Fi + AI server (same values as cam.ino) ----------
-// Leave WIFI_SSID empty ("") to run without Wi-Fi: the LCD then never shows an amount.
-const char* WIFI_SSID = "yey";
-const char* WIFI_PASS = "12121212";
-const char* SERVER    = "http://10.177.86.180:8000";
+// ---------- Wi-Fi + AI server ----------
+// Values live in secrets.h (not committed). Copy secrets.example.h to secrets.h and fill it in.
+// Leave WIFI_SSID empty ("") to run without Wi-Fi. SERVER = laptop running server.py, port 8000
+// (laptop IP: `ip -4 -br addr` on Linux, `ipconfig` on Windows).
+#include "secrets.h"
+const char* WIFI_SSID = SECRET_WIFI_SSID;
+const char* WIFI_PASS = SECRET_WIFI_PASS;
+const char* SERVER    = SECRET_SERVER;
 // Enum types must be declared before Arduino generates function prototypes.
 enum State { IDLE, COLLECTING, CAPTURING, CLOSING, DUMPING, RETURNING };
 enum MpuAlarm { ALARM_NONE, ALARM_SHAKE, ALARM_LIFT, ALARM_TIP };

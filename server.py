@@ -1,9 +1,10 @@
 """Server AI Kotak Amal: deteksi uang dari foto dan klasifikasi MPU dari HTTP.
 
-Pengganti photo_receiver.py (port dan URL sama):
-    POST /capture?cam=top   <- dari ESP32-CAM (cam.ino tidak perlu diubah)
+Endpoint HTTP (port 8000):
+    POST /capture?cam=top   <- dari ESP32-CAM (firmware/esp32_cam/esp32_cam.ino)
     POST /mpu/predict       <- fitur MPU6050 per detik dari ESP32 main
     GET  /mpu/latest        -> prediksi MPU terbaru
+    GET  /mpu/history       -> riwayat prediksi MPU + fitur (untuk dashboard Streamlit)
 
 Setiap foto masuk langsung dideteksi:
     - photos/<cam>/<waktu>.jpg     foto asli
@@ -53,7 +54,8 @@ _mpu_lock = threading.Lock()
 lcd_state = {"seq": 0, "status": "-", "total": 0, "terkumpul": 0}
 mpu_state = {"waktu": None, "label": None, "confidence": None}
 mpu_features = {}
-mpu_history = deque(maxlen=15)
+mpu_history = deque(maxlen=600)   # ±10 menit @1 Hz, terbaru di depan
+HTML_HISTORY_ROWS = 15
 
 MPU_FEATURE_KEYS = (
     "mean_x", "mean_y", "mean_z",
@@ -461,11 +463,7 @@ class Handler(BaseHTTPRequestHandler):
         with _mpu_lock:
             mpu_state = result
             mpu_features = clean_features
-            mpu_history.appendleft({
-                **result,
-                "acc_max": clean_features.get("acc_max"),
-                "gyro_max": clean_features.get("gyro_max"),
-            })
+            mpu_history.appendleft({**result, **clean_features})
         line = f"{result['waktu']} | label={result['label']} confidence={result['confidence']:.3f}"
         print(f"[MPU] {line}")
         append_mpu_log(line)
@@ -477,7 +475,7 @@ class Handler(BaseHTTPRequestHandler):
         with _mpu_lock:
             mpu = dict(mpu_state)
             feats = dict(mpu_features)
-            hist = list(mpu_history)
+            hist = list(mpu_history)[:HTML_HISTORY_ROWS]
         p = latest_photo()
         photo = None
         if p:
@@ -513,6 +511,11 @@ class Handler(BaseHTTPRequestHandler):
             with _mpu_lock:
                 d = dict(mpu_state)
             self._send_json(200, d)
+            return
+        if url.path == "/mpu/history":
+            with _mpu_lock:
+                hist = list(mpu_history)
+            self._send_json(200, hist)
             return
         if url.path == "/dashboard.json":
             self._send_json(200, self._dashboard_payload())
@@ -574,7 +577,7 @@ if __name__ == "__main__":
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("8.8.8.8", 80)); ip = s.getsockname()[0]; s.close()
     except OSError:
         ip = "<ip-laptop>"
-    print(f"Server jalan. Di cam.ino: SERVER = \"http://{ip}:{PORT}\"")
+    print(f"Server jalan. Di secrets.h (esp32_cam & esp32_main): SECRET_SERVER = \"http://{ip}:{PORT}\"")
     print(f"Terkumpul sejauh ini: Rp{lcd_state['terkumpul']:,} (reset: hapus hasil/total.json)".replace(",", "."))
     print(f"Foto: {PHOTO_DIR}  |  Hasil: {OUT_DIR}  |  MPU: POST /mpu/predict  |  Browser: http://localhost:{PORT}")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

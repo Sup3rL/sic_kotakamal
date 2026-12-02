@@ -1,7 +1,7 @@
 # Konteks.md — Smart Kotak Amal (Team BesokKamis)
 
 Ringkasan lengkap proyek untuk melanjutkan pekerjaan di Claude CLI. Baca file ini dulu, lalu `CLAUDE.md` (aturan kerja
-repo) dan folder `docs/`. Per 27 November 2026.
+repo) dan folder `docs/`. Diperbarui 2 Desember 2026 sesuai isi kode di repo.
 
 ---
 
@@ -35,7 +35,7 @@ repo) dan folder `docs/`. Per 27 November 2026.
 - Tahapan: collect, clean, label, split, train/test, evaluasi.
 - Metrik: **accuracy, precision, recall/F1, confusion matrix**.
 - Pipeline: sensor → kirim data (MQTT/HTTP/Serial) → prediksi → aktuator (LED/buzzer/relay/OLED) + dashboard.
-- Dashboard: data sensor real-time, hasil prediksi, minimal 1 grafik historis, **bisa jalan tanpa MQTT (simulation mode)**.
+- Dashboard: data sensor real-time, hasil prediksi, minimal 1 grafik historis, **bisa jalan dengan/tanpa MQTT** (simulation mode boleh ada, tidak wajib).
 - Kit: ESP32, sensor, aktuator, breadboard, jumper. Biaya alat tambahan maks. Rp1.000.000.
 - LLM opsional; sistem inti harus tetap jalan tanpa LLM/internet; API key tidak boleh masuk kode/laporan.
 
@@ -43,51 +43,44 @@ repo) dan folder `docs/`. Per 27 November 2026.
 
 ## 3. Keputusan desain
 
-### Sudah diputuskan
-| Bagian | Keputusan |
+### Sudah diputuskan / sudah diimplementasi
+| Bagian | Keadaan sekarang |
 |---|---|
 | Badan kotak | Akrilik 3 mm (atau PVC foam), 200 × 250 × 350 mm. Ruang atas, ruang baca, brankas bawah, kompartemen elektronik di belakang |
-| Ruang baca uang kertas | Uang jatuh dari celah atas (80 × 5 mm) ke **nampan hitam doff** (134 × 160 mm, bibir kiri/kanan/belakang). Kamera ±12 cm di atas, LED putih + kertas kalkir |
-| Servo | **SG90** mengangkat **sisi belakang** nampan ±55° (engsel di depan) → uang meluncur ke brankas → nampan turun. Juga menggoyang nampan untuk foto ulang |
-| Koin | Hanya **Rp500 (27,2 mm) dan Rp1.000 (24,1 mm)**, dipilah mekanis (koin lama yang mirip sudah ditarik BI, PBI 14/2023). Koin tidak difoto |
-| Pemilah koin (dipilih sementara, belum diuji) | **Opsi A + corong C1**: celah koin 40 × 5 mm di panel depan, corong, rel turun ±25° dan **miring 15° ke dinding acuan**, celah persegi diukur dari dinding: **24,8 mm → Rp1.000** (mm 55–85), **28 mm → Rp500** (mm 103–137), ujung rel → lain. IR FC-51 di tiap saluran (3 buah). Opsi B (koin menggelinding berdiri, jendela di dinding) adalah cadangan |
-| Kepenuhan | VL53L0X di langit-langit brankas, alert di 80% |
-| Komunikasi saat ini | HTTP melalui Wi-Fi lokal: ESP32-CAM `POST /capture?cam=top`, ESP32 utama `POST /mpu/predict`, LCD `GET /lcd`; MQTT belum digunakan |
-| Penyimpanan | SQLite di laptop (server satu-satunya penulis), tabel `donasi`, `alert`, `status`, `rekonsiliasi`; antrean offline di LittleFS ESP32 |
-| Inference | Di **laptop** (FastAPI), bukan di ESP32 |
+| Ruang baca | Uang jatuh dari celah atas ke **nampan hitam doff**, terdeteksi satu IR FC-51. LED putih lewat MOSFET D4184 menerangi ruang baca, ESP32-CAM di atas nampan mengambil satu foto per donasi |
+| Servo | **MG996R** memiringkan nampan (`TRAY_FLAT` 180° → `TRAY_DUMP` 90°) agar uang turun ke brankas. **Servo kedua** menutup celah atas selama nampan miring. Foto ulang/goyang nampan **belum** diimplementasi |
+| Pembaca nominal | **ESP32-CAM + YOLO26n (ONNX)**. Model aktif `uang_v2.onnx`, 12 kelas: `k1000 … k100000`, koin `c100 c200 c500 c1000`, dan `lain`. Ambang yakin 0,85; status per foto `ok` / `ragu` / `kosong`; total terkumpul hanya menjumlah status `ok`. Alternatif `uang_kertas_v2.onnx` (7 kelas kertas) tersedia. Gemini Decision belum diimplementasi |
+| Koin | Koin di nampan ikut difoto dan dibaca model (`c100`–`c1000`). Pemilah koin mekanis (Opsi A + corong C1, IR per saluran) masih rancangan dan **belum ada di firmware** |
+| Model keamanan | **Random Forest 4 kelas** (`Normal`, `Diguncang`, `Diangkat`, `Terguling`) dari 10 fitur MPU6050 per detik (window 50 sampel @50 Hz). MPU6050 dan buzzer sudah terpasang |
+| Respons aktuator | Kelas bahaya dengan confidence ≥ 0,65 dua kali berturut-turut → buzzer GPIO 4 (pola per kelas) + LCD `PERINGATAN! / Kotak <Kelas>`. Mati setelah 2× `Normal` atau server diam > 10 detik. Fitur dilewati saat servo bergerak |
+| Kepenuhan | VL53L0X di langit-langit brankas; ≥ 90% → LCD `KOTAK PENUH / Hubungi pengurus` |
+| Komunikasi | HTTP melalui Wi-Fi lokal: ESP32-CAM `POST /capture?cam=top`, ESP32 utama `POST /mpu/predict` dan `GET /lcd`; dashboard `GET /dashboard.json`, `GET /mpu/history`. MQTT tidak dipakai |
+| Server & inference | `server.py` (Python `http.server`, port 8000) di **laptop** menjalankan kedua model; bukan FastAPI, bukan di ESP32 |
+| Penyimpanan | File di `hasil/` (tidak di-commit): `log.txt` (deteksi uang), `mpu_log.txt`, `latest.json`, `total.json`, foto berkotak; foto asli di `photos/`. Belum ada SQLite dan belum ada antrean offline di ESP32 |
+| Dashboard | Streamlit `dashboard.py`: data live dari `server.py`, tab donasi dan evaluasi model. Tanpa mode simulasi (dihapus atas keputusan tim). Tidak memakai LLM (bagian I guideline opsional, tidak diambil) |
+| Kredensial | Wi-Fi dan alamat server di `firmware/*/secrets.h` (diabaikan git; template `secrets.example.h`). Password lama masih ada di riwayat git repo publik, jadi password hotspot sebaiknya diganti |
 
-### Belum diputuskan (tanyakan ke pengguna sebelum mengubah banyak kode)
-1. **Pembaca nominal uang kertas:**
-   - (a) **ESP32-CAM + YOLO** (kode sekarang): YOLO26n, imgsz 640, 8 kelas `k1000 k2000 k5000 k10000 k20000 k50000 k100000 lain`,
-     `fliplr=0`, ambang 0,85 → goyang + foto ulang → (Gemini Decision 1, belum diimplementasi) → `unknown`.
-     Kelebihan: uang terlipat. Risiko: YOLO (Ultralytics) belum tentu diterima guideline.
-   - (b) **Sensor warna TCS34725 + scikit-learn** (Random Forest dari fitur RGB/Clear selama uang lewat, + kelas `tidak_dikenal`).
-     Kelebihan: persis syarat guideline (CSV, scikit-learn). Risiko: uang terlipat sulit, sensitif jarak.
-2. **Model keamanan:** usulan mengganti Isolation Forest (2 kelas) dengan **Random Forest 4 kelas**
-   (`aman`, `guncang`, `angkat`, `congkel`) dari MPU6050 (window 50 sampel @50 Hz → 24 fitur). Ini model scikit-learn
-   yang memenuhi semua syarat wajib. MPU6050 dan buzzer **belum dibeli**.
-3. Pertanyaan ke mentor (sudah disiapkan): YOLO diterima atau tidak; dua model dinilai atau cukup satu; dataset foto vs CSV;
-   inference di laptop cukup atau wajib di ESP32; cakupan batas biaya.
+### Sudah dikonfirmasi tim (tidak perlu diubah)
+- YOLO untuk deteksi uang dan inference di laptop (bukan Edge Impulse) dianggap sudah boleh.
+- Biaya alat tambahan dianggap masih dalam batas.
 
 ---
 
-## 4. Hardware dan pin (ESP32 DevKit WROOM)
+## 4. Hardware dan pin (ESP32 DevKit V1, sesuai `firmware/esp32_main/esp32_main.ino`)
 
 | Komponen | Pin / catatan |
 |---|---|
-| IR FC-51 celah kertas 1 / 2 | GPIO34 / GPIO35 |
-| IR FC-51 saluran koin Rp1.000 / Rp500 / lain | GPIO32 / GPIO33 / GPIO25 |
-| Servo SG90 | GPIO26 |
-| Buzzer (belum dibeli) | GPIO23 |
-| LED hijau / merah | GPIO14 / GPIO13 |
-| LED putih ruang baca | GPIO19 lewat MOSFET |
-| Trigger ke ESP32-CAM | GPIO27 → GPIO13 CAM (GND disatukan) |
-| OLED SSD1306 (0x3C) + MPU6050 (0x68, belum dibeli) | SDA 21, SCL 22 |
-| VL53L0X (0x29) | Bus I2C kedua: SDA 16, SCL 17 |
-| ESP32-CAM | AI-Thinker, kamera **OV3660** (vflip aktif), VGA 640×480, mode dataset di browser |
-| Daya | Adaptor 5V 3A, kapasitor 470–1000 µF dekat servo |
+| IR FC-51 (uang masuk) | GPIO 18, interrupt `FALLING` |
+| Buzzer | GPIO 4 |
+| Servo nampan MG996R | GPIO 25 (daya dari rel 5V 3A, bukan dari ESP32) |
+| Servo penutup celah | GPIO 17 |
+| MOSFET D4184 → LED ruang baca | GPIO 26 |
+| Trigger ke ESP32-CAM | GPIO 27 → IO13 CAM (GND disatukan) |
+| MPU6050 (0x68), VL53L0X (0x29), LCD 16x2 I2C (0x27/0x3F) | Satu bus: SDA 21, SCL 22 |
+| ESP32-CAM | AI-Thinker, JPEG VGA 640×480, `CAM_NAME = "top"`; setelan kamera (brightness, exposure, flip, dll.) diubah lewat Serial dan disimpan di flash |
+| Daya | Adaptor 5V 3A |
 
-Firmware utama mendeteksi MPU6050 melalui I2C saat boot.
+Skema rangkaian: `docs/Skema_Rangkaian.svg` / `.png`.
 Laptop: RTX 2050 (4 GB VRAM), RAM 24 GB.
 
 ---
@@ -100,34 +93,40 @@ ai/
   money/                         # deteksi uang dari foto: predict.py + models/*.onnx
   mpu6050/                       # train.py, predict.py, models/*.joblib + laporan evaluasi
   requirements.txt, setup.bat    # dependency dan setup environment
-data/                            # fitur dan sampel 50 Hz sebelum cleaning
-data_bersih/                     # fitur dan sampel 50 Hz setelah cleaning
-docs/                            # HOW_TO_USE, guideline SIC, dokumen alur dataset
-firmware/esp32_main/esp.ino      # ESP32 utama
-firmware/esp32_cam/cam.ino       # kamera dan HTTP POST foto
-firmware/tests/ir_test.ino       # uji sensor IR
-scripts/                         # record, cleaning, dan utilitas dataset
-server.py, photo_receiver.py     # server deteksi uang + MPU dan receiver foto lama
+data/                            # fitur dan sampel 50 Hz sebelum cleaning + logbook.csv
+data_bersih/                     # fitur dan sampel 50 Hz setelah cleaning + ringkasan_cleaning.csv
+docs/                            # HOW_TO_USE, alur workflow, laporan, skema rangkaian, naskah video, guideline SIC
+firmware/esp32_main/esp32_main.ino  # ESP32 utama (+ secrets.example.h)
+firmware/esp32_cam/esp32_cam.ino    # ESP32-CAM: foto saat trigger, HTTP POST ke server (+ secrets.example.h)
+scripts/                         # record, clean_data, uji_skenario, hapus_sesi, hapus_kolom_orang
+server.py                        # server HTTP: deteksi uang + klasifikasi MPU + endpoint dashboard
+dashboard.py                     # dashboard Streamlit (data live dari server.py)
 photos/                          # foto hasil capture
 ```
 
-Dataset scikit-learn menggunakan sepuluh fitur per detik dari data_bersih/<Label>.csv. Sampel 50 Hz berada di subfolder raw/. Model klasifikasi gerakan disimpan di ai/mpu6050/models/mpu6050_rf.joblib. ESP32 utama mengirim fitur per detik lewat HTTP ke server.py; inferensi dan hasil terbaru berada di laptop, belum mengendalikan aktuator.
+Dataset scikit-learn memakai sepuluh fitur per detik dari `data_bersih/<Label>.csv`; sampel 50 Hz di subfolder `raw/`.
+Model gerakan: `ai/mpu6050/models/mpu6050_rf.joblib`. ESP32 utama mengirim fitur per detik lewat HTTP ke `server.py`,
+membaca respons prediksi, lalu mengendalikan buzzer dan LCD.
 
 ---
 
 ## 6. Status pekerjaan
 
 - [x] Rancangan alat, maket pemilah koin, dan dokumentasi desain
-- [x] Firmware ESP32 utama dan ESP32-CAM tersedia di folder firmware
+- [x] Firmware ESP32 utama (IR, servo nampan + penutup celah, LED, VL53L0X, LCD, MPU6050, buzzer) dan ESP32-CAM
+- [x] Model deteksi uang YOLO26n diekspor ke ONNX dan berjalan di `server.py` (laporan: `docs/Laporan_Modeling_Uang_YOLO.md`)
 - [x] Data MPU6050 direkam: 725 baris fitur awal dan sampel sensor 50 Hz
 - [x] Data dibersihkan ke data_bersih/: 636 baris fitur, empat kelas, 12 sesi
 - [x] Model Random Forest scikit-learn dilatih dan dievaluasi dengan 3-fold split per sesi
 - [x] Hasil evaluasi data bersih: accuracy 89,8%, macro F1 90,0%; confusion matrix tersimpan di ai/mpu6050/models/mpu6050_rf_evaluation.json
-- [ ] Uji inferensi MPU melalui HTTP/Wi-Fi dengan ESP32 dan MPU6050 di perangkat
-- [ ] Kirim hasil prediksi kembali ke ESP32 untuk respons aktuator
-- [ ] Dashboard Streamlit: sensor real-time, prediksi, grafik historis, dan simulation mode
-- [ ] Validasi tambahan dengan operator/sesi baru dan dokumentasikan skenario uji
-- [ ] Laporan akhir .docx dan video demo 3-7 menit
+- [x] Inferensi MPU lewat HTTP/Wi-Fi sudah berjalan di perangkat (`hasil/mpu_log.txt` berisi ±10 ribu prediksi live sejak 30 Nov)
+- [x] Hasil prediksi dikirim balik ke ESP32: buzzer dan LCD bereaksi
+- [x] Dashboard Streamlit (`dashboard.py`): sensor real-time, prediksi, grafik historis, evaluasi model (tanpa LLM, tanpa mode simulasi)
+- [x] Kredensial Wi-Fi dipindah ke `secrets.h` (git-ignored)
+- [x] Skema rangkaian (`docs/Skema_Rangkaian.*`), draf laporan .docx, naskah video, script uji skenario
+- [ ] Jalankan `scripts/uji_skenario.py` di perangkat, isi tabel pengujian (bagian H) + foto/video bukti
+- [ ] Lengkapi laporan (nama anggota, kampus, pembagian peran, foto wiring, screenshot) lalu rekam video demo 3-7 menit
+- [ ] (Opsional) Pemilah koin mekanis, foto ulang saat ragu, antrean offline
 
 Jadwal kelas SIC: 28 Nov Building Model - 29 Nov Evaluating - 5 Des ML + Sensor - 6 Des Visualization - 12 Des Edge AI - **14 Des deadline**.
 
@@ -141,8 +140,8 @@ TCS3200/TCS34725 dengan ambang manual dan mengirim total saldo ke Telegram. Pemb
 2. Uang dibaca saat diam di nampan, lalu dibuang servo; bisa difoto ulang.
 3. Uang terlipat/lecek (tidak diuji di 25 alat lain).
 4. Kamera + AI di kotak amal (alat sejenis hanya ada untuk UMKM/mesin penjual).
-5. Kertas + koin dalam satu kotak, pemilah koin beracuan dinding (memperbaiki koin tersangkut di Anggraini dkk., 2024).
-6. Pencatatan per donasi dengan foto bukti. 7. Antrean offline.
+5. Kertas + koin dalam satu kotak (rencana: pemilah koin beracuan dinding untuk memperbaiki koin tersangkut di Anggraini dkk., 2024; belum dibuat).
+6. Pencatatan per donasi dengan foto bukti. 7. Deteksi gerakan mencurigakan berbasis ML (bukan ambang getar). 8. Antrean offline (rencana, belum dibuat).
 Bukan pembeda: ESP32/IoT/Telegram, sensor kepenuhan, keamanan getar/RFID/GPS, arsitektur ESP32-CAM → komputer.
 Perlu dicek full text: Hidayahtullah & Irawan (2025, kotak amal + pengenalan gambar) dan Fitra & Khair (2026, ESP32-CAM + CNN).
 DOI tidak terdaftar: Gushardi & Faiza (2022), Hidayat dkk. (2026), Simorangkir & Gea (2025).
@@ -166,8 +165,8 @@ Dokumen alur pengumpulan dan cleaning dataset: docs/Alur_Pengumpulan_dan_Cleanin
 - Bahasa Indonesia yang natural; istilah teknis tetap bahasa Inggris (singkatan dijelaskan kepanjangannya).
 - Pengguna sering mengubah desain. Sebelum mengubah banyak file, pastikan keputusan terbaru (bagian 3).
 - Jangan menebak API Gemini Decision; cek dokumentasi resmi.
-- Jangan commit `.env`, `firmware/**/config.h`, dataset, model, atau API key.
-- Pin firmware utama ada di firmware/esp32_main/esp.ino; pin uji IR ada di firmware/tests/ir_test.ino.
+- Jangan commit `.env`, `firmware/**/secrets.h`, dataset, model, atau API key.
+- Pin firmware utama ada di firmware/esp32_main/esp32_main.ino; firmware kamera di firmware/esp32_cam/esp32_cam.ino.
 - Utamakan yang selesai sebelum 14 Desember 2026.
 
 

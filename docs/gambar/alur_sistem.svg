@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="620" viewBox="0 0 1400 620" font-family="DejaVu Sans, Segoe UI, sans-serif">
+  <title>Alur data Smart Kotak Amal: Sensor, Dataset, Model, Prediksi, Output</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#374151"/>
+    </marker>
+  </defs>
+  <rect width="1400" height="620" fill="#fff"/>
+  <text x="700" y="34" text-anchor="middle" font-size="22" font-weight="bold" fill="#1e3a8a">Alur Data: Sensor → Dataset → Model → Prediksi → Output</text>
+
+  <!-- Lane labels -->
+  <rect x="20" y="60" width="1360" height="200" rx="12" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="40" y="86" font-size="15" font-weight="bold" fill="#475569">A. Offline: membangun model (sekali, atau saat menambah data)</text>
+  <rect x="20" y="290" width="1360" height="310" rx="12" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <text x="40" y="316" font-size="15" font-weight="bold" fill="#166534">B. Live: setiap 1 detik saat kotak terpasang</text>
+
+  <g font-size="14" text-anchor="middle">
+    <!-- Offline -->
+    <rect x="50" y="110" width="220" height="120" rx="10" fill="#ecfeff" stroke="#0891b2" stroke-width="2"/>
+    <text x="160" y="140" font-weight="bold" fill="#155e75">1. Collect</text>
+    <text x="160" y="164" font-size="12" fill="#155e75">MPU6050 50 Hz, 12 sesi × 60 s</text>
+    <text x="160" y="182" font-size="12" fill="#155e75">scripts/record.py (USB Serial)</text>
+    <text x="160" y="200" font-size="12" fill="#155e75">725 baris fitur → data/</text>
+
+    <rect x="320" y="110" width="220" height="120" rx="10" fill="#ecfeff" stroke="#0891b2" stroke-width="2"/>
+    <text x="430" y="140" font-weight="bold" fill="#155e75">2. Clean + Label</text>
+    <text x="430" y="164" font-size="12" fill="#155e75">buang data servo &amp; transisi</text>
+    <text x="430" y="182" font-size="12" fill="#155e75">label per sesi (4 kelas)</text>
+    <text x="430" y="200" font-size="12" fill="#155e75">636 baris → data_bersih/</text>
+
+    <rect x="590" y="110" width="220" height="120" rx="10" fill="#ecfeff" stroke="#0891b2" stroke-width="2"/>
+    <text x="700" y="140" font-weight="bold" fill="#155e75">3. Split</text>
+    <text x="700" y="164" font-size="12" fill="#155e75">3-fold StratifiedGroupKFold</text>
+    <text x="700" y="182" font-size="12" fill="#155e75">dipisah per sesi</text>
+    <text x="700" y="200" font-size="12" fill="#155e75">(±67% train / ±33% test)</text>
+
+    <rect x="860" y="110" width="220" height="120" rx="10" fill="#ecfeff" stroke="#0891b2" stroke-width="2"/>
+    <text x="970" y="140" font-weight="bold" fill="#155e75">4. Train + Evaluasi</text>
+    <text x="970" y="164" font-size="12" fill="#155e75">RandomForest (500 pohon)</text>
+    <text x="970" y="182" font-size="12" fill="#155e75">Acc 89,8% · F1 90,0%</text>
+    <text x="970" y="200" font-size="12" fill="#155e75">confusion matrix</text>
+
+    <rect x="1130" y="110" width="220" height="120" rx="10" fill="#eef2ff" stroke="#4338ca" stroke-width="2"/>
+    <text x="1240" y="140" font-weight="bold" fill="#312e81">5. Model final</text>
+    <text x="1240" y="164" font-size="12" fill="#312e81">dilatih ulang 636 baris</text>
+    <text x="1240" y="182" font-size="12" fill="#312e81">mpu6050_rf.joblib</text>
+    <text x="1240" y="200" font-size="12" fill="#312e81">dimuat oleh server.py</text>
+
+    <!-- Live -->
+    <rect x="50" y="350" width="200" height="110" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+    <text x="150" y="382" font-weight="bold" fill="#065f46">Sensor MPU6050</text>
+    <text x="150" y="406" font-size="12" fill="#065f46">accelerometer + gyro</text>
+    <text x="150" y="424" font-size="12" fill="#065f46">dibaca 50 Hz</text>
+
+    <rect x="300" y="350" width="210" height="110" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+    <text x="405" y="382" font-weight="bold" fill="#065f46">ESP32 utama</text>
+    <text x="405" y="406" font-size="12" fill="#065f46">hitung 10 fitur / detik</text>
+    <text x="405" y="424" font-size="12" fill="#065f46">(dilewati saat servo jalan)</text>
+
+    <rect x="560" y="350" width="230" height="110" rx="10" fill="#eef2ff" stroke="#4338ca" stroke-width="2"/>
+    <text x="675" y="382" font-weight="bold" fill="#312e81">server.py (laptop)</text>
+    <text x="675" y="406" font-size="12" fill="#312e81">Random Forest memprediksi</text>
+    <text x="675" y="424" font-size="12" fill="#312e81">label + confidence</text>
+
+    <rect x="840" y="350" width="230" height="110" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+    <text x="955" y="378" font-weight="bold" fill="#9a3412">Prediksi</text>
+    <text x="955" y="400" font-size="12" fill="#9a3412">Normal / Diguncang /</text>
+    <text x="955" y="418" font-size="12" fill="#9a3412">Diangkat / Terguling</text>
+    <text x="955" y="440" font-size="12" fill="#9a3412">alarm: conf ≥ 0,65, 2× berturut</text>
+
+    <rect x="1120" y="335" width="230" height="80" rx="10" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
+    <text x="1235" y="365" font-weight="bold" fill="#991b1b">Aktuator (ESP32)</text>
+    <text x="1235" y="389" font-size="12" fill="#991b1b">Buzzer GPIO 4 + LCD PERINGATAN!</text>
+
+    <rect x="1120" y="455" width="230" height="80" rx="10" fill="#f5f3ff" stroke="#7c3aed" stroke-width="2"/>
+    <text x="1235" y="485" font-weight="bold" fill="#5b21b6">Dashboard Streamlit</text>
+    <text x="1235" y="509" font-size="12" fill="#5b21b6">real-time + grafik historis</text>
+  </g>
+
+  <g stroke="#374151" stroke-width="2.5" fill="none" marker-end="url(#a)">
+    <line x1="270" y1="170" x2="316" y2="170"/>
+    <line x1="540" y1="170" x2="586" y2="170"/>
+    <line x1="810" y1="170" x2="856" y2="170"/>
+    <line x1="1080" y1="170" x2="1126" y2="170"/>
+    <path d="M1240 230 V275 H675 V346" stroke="#4338ca" stroke-dasharray="7 5"/>
+    <line x1="250" y1="405" x2="296" y2="405"/>
+    <line x1="510" y1="405" x2="556" y2="405"/>
+    <line x1="790" y1="405" x2="836" y2="405"/>
+    <path d="M1070 395 H1116"/>
+    <path d="M1070 425 H1095 V495 H1116"/>
+  </g>
+  <g font-size="12" fill="#374151" text-anchor="middle">
+    <text x="533" y="341">HTTP POST /mpu/predict</text>
+    <text x="960" y="268" fill="#4338ca">model dimuat saat startup</text>
+    <text x="700" y="565" font-size="13">Respons JSON {label, confidence} dikirim balik ke ESP32 → buzzer &amp; LCD; dashboard membaca /dashboard.json dan /mpu/history.</text>
+  </g>
+</svg>

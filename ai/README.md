@@ -62,8 +62,8 @@ hasil["result"]   # gambar BGR dengan kotak + label
 
 ## Otomatis: server.py (deteksi foto + klasifikasi MPU)
 
-`server.py` di root menggantikan `photo_receiver.py` (port 8000 dan URL `/capture?cam=` sama,
-jadi `firmware/esp32_cam/cam.ino` tidak perlu diubah). ESP32-CAM mengirim foto untuk deteksi uang,
+`server.py` di root menerima foto di port 8000 (`/capture?cam=`) dari
+`firmware/esp32_cam/esp32_cam.ino`. ESP32-CAM mengirim foto untuk deteksi uang,
 dan ESP32 main mengirim fitur MPU ke `POST /mpu/predict`. Hasil MPU terbaru tersedia di
 `GET /mpu/latest`. Begitu foto masuk, langsung dideteksi:
 
@@ -114,5 +114,6 @@ Tidak perlu membuka Serial Monitor untuk inferensi live. Firmware ESP32 main har
 pengiriman fitur HTTP; USB hanya digunakan untuk flashing firmware atau perekaman dataset.
 
 `ai/mpu6050/predict.py` berisi fungsi pemuatan dan prediksi yang dipakai server, serta utilitas uji
-Serial/JSON manual. Model saat ini hanya memberi label; belum mengendalikan aktuator ESP32.
+Serial/JSON manual. ESP32 main membaca label dan confidence dari respons server untuk mengendalikan
+buzzer dan peringatan LCD. Dashboard Streamlit (`dashboard.py` di root) membaca `/dashboard.json` dan `/mpu/history`.
 

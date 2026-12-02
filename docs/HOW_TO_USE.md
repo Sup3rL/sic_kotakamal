@@ -19,7 +19,7 @@ MPU6050 → ESP32 main → HTTP POST /mpu/predict lewat Wi-Fi
 
 Kedua model berjalan di proses `server.py` yang sama. ESP32-CAM mengirim foto uang dan ESP32 main
 mengirim fitur MPU lewat HTTP. Hasil prediksi MPU tampil di terminal server, halaman browser, dan
-dibaca kembali oleh `esp.ino` untuk mengendalikan **buzzer alarm (`GPIO 4`)** serta peringatan di **LCD 16x2**.
+dibaca kembali oleh `esp32_main.ino` untuk mengendalikan **buzzer alarm (`GPIO 4`)** serta peringatan di **LCD 16x2**.
 
 ---
 
@@ -28,15 +28,14 @@ dibaca kembali oleh `esp.ino` untuk mengendalikan **buzzer alarm (`GPIO 4`)** se
 ```
 sic_kotakamal/
 ├── firmware/
-│   ├── esp32_cam/cam.ino          # firmware ESP32-CAM (kirim foto ke server)
-│   ├── esp32_main/esp.ino         # firmware ESP32 main (sensor, servo, trigger)
-│   └── tests/ir_test.ino          # uji sensor IR (tidak wajib)
+│   ├── esp32_cam/esp32_cam.ino          # firmware ESP32-CAM (kirim foto ke server)
+│   └── esp32_main/esp32_main.ino  # firmware ESP32 main (sensor, servo, trigger, buzzer, LCD)
 ├── data/                          # dataset MPU6050 mentah & fitur sebelum cleaning
 ├── data_bersih/                   # dataset hasil cleaning (untuk train.py)
 ├── scripts/                       # perekaman, cleaning, dan utilitas dataset
 ├── docs/                          # panduan, alur data, laporan, dan guideline
-├── photo_receiver.py  # (lama) hanya terima foto — GANTI ke server.py
 ├── server.py          # server AI: terima foto + deteksi otomatis
+├── dashboard.py       # dashboard Streamlit (data live dari server.py)
 ├── ai/
 │   ├── money/
 │   │   ├── predict.py  # deteksi uang dari foto
@@ -55,8 +54,8 @@ sic_kotakamal/
 ## 3. Prasyarat
 
 - Python 3.12+ (untuk membuat venv)
-- ESP32-CAM (AI-Thinker), sudah terisi `firmware/esp32_cam/cam.ino`
-- ESP32 main dengan `firmware/esp32_main/esp.ino` yang mengirim fitur MPU melalui HTTP
+- ESP32-CAM (AI-Thinker), sudah terisi `firmware/esp32_cam/esp32_cam.ino`
+- ESP32 main dengan `firmware/esp32_main/esp32_main.ino` yang mengirim fitur MPU melalui HTTP
 - Laptop dan kedua ESP32 terhubung ke **jaringan Wi-Fi yang sama** (2.4 GHz)
 
 ---
@@ -91,19 +90,23 @@ setup.bat
 1. Cek IP laptop di jaringan yang dipakai ESP32:
    - **Arch:** `ip addr` → IP di interface Wi-Fi/Ethernet
    - **Windows:** `ipconfig` → **Wireless LAN adapter Wi-Fi → IPv4 Address**
-2. Buka `firmware/esp32_cam/cam.ino`, samakan `WIFI_SSID`, `WIFI_PASS`, dan IP laptop:
+2. Wi-Fi dan alamat server disimpan di `secrets.h`, **bukan** di file `.ino`, supaya password tidak
+   ikut ter-upload ke GitHub (file ini diabaikan git). Di **masing-masing** folder
+   `firmware/esp32_cam/` dan `firmware/esp32_main/`, salin `secrets.example.h` menjadi `secrets.h`,
+   lalu isi dengan nilai yang sama:
 
    ```cpp
-   const char* SERVER = "http://<IP_LAPTOP>:8000";
+   #define SECRET_WIFI_SSID "nama-wifi"
+   #define SECRET_WIFI_PASS "password-wifi"
+   #define SECRET_SERVER    "http://<IP_LAPTOP>:8000"
    ```
 
-3. Flash ulang `firmware/esp32_cam/cam.ino` ke ESP32-CAM (Board: "AI Thinker ESP32-CAM", PSRAM enabled).
+3. Flash ulang `firmware/esp32_cam/esp32_cam.ino` ke ESP32-CAM (Board: "AI Thinker ESP32-CAM", PSRAM enabled).
    Jika upload gagal: tahan **IO0**, tap **RST**, lepas IO0, lalu upload lagi.
-4. Di `firmware/esp32_main/esp.ino`, samakan `WIFI_SSID`, `WIFI_PASS`, dan `SERVER` dengan jaringan
-   serta IP laptop yang menjalankan `server.py`. Flash firmware utama setelah perubahan ini.
+4. Flash `firmware/esp32_main/esp32_main.ino` ke ESP32 utama.
 
 > Catatan: IP berubah jika ganti jaringan/restart. Cek ulang `ipconfig`/`ip addr` lalu
-> sesuaikan di kedua firmware dan flash ulang.
+> sesuaikan `SECRET_SERVER` di kedua `secrets.h`, lalu flash ulang.
 
 ---
 
@@ -136,8 +139,8 @@ ke `POST /mpu/predict` lewat Wi-Fi. Tidak perlu membuka Serial Monitor atau menj
 terpisah. Saat operasi normal tidak perlu USB; USB hanya dipakai untuk flashing firmware atau
 perekaman dataset secara terpisah.
 
-Prediksi terbaru dapat dilihat di halaman `http://localhost:8000` atau sebagai JSON di
-`http://localhost:8000/mpu/latest`. Riwayat prediksi tersimpan di `hasil/mpu_log.txt`.
+Prediksi terbaru dapat dilihat di dashboard Streamlit (bagian 7a), halaman `http://localhost:8000`, atau sebagai JSON di
+`http://localhost:8000/mpu/latest` (riwayat ±10 menit beserta fitur: `/mpu/history`). Riwayat prediksi tersimpan di `hasil/mpu_log.txt`.
 
 ESP32 main juga membaca respons JSON dari `POST /mpu/predict` untuk menggerakkan aktuator keamanan:
 - Jika prediksi bukan `Normal` dengan `confidence >= 0,65` muncul **2 detik berturut-turut**, **buzzer (`GPIO 4`)** berbunyi sesuai kelas (`Diguncang`: beep cepat, `Diangkat`: beep tegas berulang, `Terguling`: bunyi terus) dan LCD menampilkan `PERINGATAN! / Kotak <Kelas>`.
@@ -145,7 +148,47 @@ ESP32 main juga membaca respons JSON dari `POST /mpu/predict` untuk menggerakkan
 - Selama servo nampan/penutup lubang bergerak, pengiriman fitur MPU dilewati sementara agar getaran servo tidak memicu alarm palsu.
 
 Jika firmware ESP32 main yang terpasang belum mengirim fitur MPU lewat HTTP, unggah ulang
-`firmware/esp32_main/esp.ino`. ESP32-CAM tidak perlu di-flash ulang untuk jalur MPU.
+`firmware/esp32_main/esp32_main.ino`. ESP32-CAM tidak perlu di-flash ulang untuk jalur MPU.
+
+## 7a. Dashboard Streamlit
+
+Jalankan dari root repository di terminal kedua (server.py harus sudah berjalan):
+
+```bash
+ai/.venv/bin/streamlit run dashboard.py        # Linux
+ai\.venv\Scripts\streamlit run dashboard.py     # Windows
+```
+
+Browser terbuka di `http://localhost:8501`. Jika venv dibuat sebelum Streamlit masuk requirements,
+jalankan ulang `pip install -r ai/requirements.txt`.
+
+Dashboard membaca `GET /dashboard.json` dan `GET /mpu/history` dari server (alamat bisa diubah di
+sidebar, default `http://localhost:8000`). Data sensor hanya muncul jika ESP32 utama menyala dan
+mengirim fitur ke `POST /mpu/predict`. Komunikasi memakai HTTP, jadi dashboard berjalan tanpa MQTT.
+
+Isi tab:
+| Tab | Isi |
+|---|---|
+| Monitoring Keamanan | 10 fitur sensor terbaru, prediksi + confidence, status alarm/pola buzzer (logika sama dengan firmware), grafik percepatan, gyro, timeline prediksi, distribusi kelas, tabel riwayat |
+| Donasi | Total terkumpul, grafik donasi kumulatif dan status deteksi dari `hasil/log.txt`, foto deteksi terakhir |
+| Model & Dataset | Accuracy, precision, recall, F1, confusion matrix, metrik per kelas dan per fold, kepentingan fitur, jumlah dan contoh dataset |
+
+Dashboard berjalan sepenuhnya offline di jaringan lokal; tidak memakai LLM atau layanan internet.
+
+## 7b. Uji skenario end-to-end (bagian H guideline)
+
+Dengan `server.py` berjalan dan ESP32 utama terhubung, jalankan satu perintah per skenario dari root repo:
+
+```bash
+ai/.venv/bin/python scripts/uji_skenario.py Normal --durasi 20
+ai/.venv/bin/python scripts/uji_skenario.py Diguncang --durasi 20
+ai/.venv/bin/python scripts/uji_skenario.py Diangkat --durasi 20
+ai/.venv/bin/python scripts/uji_skenario.py Terguling --durasi 20
+```
+
+Tekan Enter, lakukan gerakan selama durasi, lalu jawab pertanyaan pengamatan buzzer/LCD/dashboard.
+Script menghitung persentase prediksi yang sesuai, confidence rata-rata, dan kapan alarm seharusnya menyala,
+lalu menulis `docs/hasil_uji/uji_skenario.csv` dan `docs/hasil_uji/tabel_uji.md` untuk Bab 9 laporan.
 
 ### Opsional: Rekam dataset baru & latih ulang (lewat USB/COM)
 
@@ -224,7 +267,7 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
 - Wiring: LCD + backpack I2C → SDA 21 / SCL 22 (satu jalur dengan MPU & VL53), VCC 5V, GND.
   Alamat 0x27/0x3F dideteksi otomatis. Layar kosong/kotak-kotak → putar potensiometer biru di belakang.
 - Library: **LiquidCrystal I2C** (Frank de Brabander).
-- Di `firmware/esp32_main/esp.ino` samakan `WIFI_SSID`, `WIFI_PASS`, `SERVER` dengan `firmware/esp32_cam/cam.ino`.
+- Isi kedua `firmware/*/secrets.h` dengan `SECRET_WIFI_SSID`, `SECRET_WIFI_PASS`, `SECRET_SERVER` yang sama.
 - Alur layar: `Kotak Amal / Silakan berinfaq` → `Uang terdeteksi` →
   `Menghitung...` → `Terima kasih! / Rp10.000` (status `ok`) atau `Terima kasih! / Semoga berkah`
   (status `ragu`/`kosong`/server mati — nominal tidak ditampilkan supaya tidak salah).
@@ -233,7 +276,7 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
 - Server menyediakan `GET /lcd` → `seq;status;total;terkumpul`. Total tersimpan di `hasil/total.json`
   (hapus file ini untuk reset ke Rp0). Hanya kamera `top` yang dihitung.
 - Uji LCD tanpa uang: ketik `t` di Serial Monitor ESP32 main (115200 baud).
-- Perintah Serial Monitor lain di `esp.ino` untuk cek/kalibrasi hardware:
+- Perintah Serial Monitor lain di `esp32_main.ino` untuk cek/kalibrasi hardware:
   - `s` — self-check (MPU6050, VL53L0X, IR, LCD, Wi-Fi)
   - `c` — jalankan satu siklus donasi lengkap
   - `p` — kirim trigger foto ke ESP32-CAM
@@ -284,7 +327,7 @@ Ambang yakin bisa diubah: `--thr 0.80` (default 0.85).
 |---|---|
 | Server tidak menyala, "GAGAL memuat AI" | Jalankan dari folder `ai/` memakai venv AI, pastikan `.venv/bin/python` |
 | Error `libGL.so.1` | `sudo pacman -S libglvnd mesa` (Arch) |
-| ESP32-CAM tidak mengirim (foto tidak muncul) | Pastikan IP di `firmware/esp32_cam/cam.ino` benar & satu jaringan; cek Wi-Fi kamera (Serial Monitor) |
+| ESP32-CAM tidak mengirim (foto tidak muncul) | Pastikan IP di `firmware/esp32_cam/esp32_cam.ino` benar & satu jaringan; cek Wi-Fi kamera (Serial Monitor) |
 | POST gagal / connection refused | Server `server.py` belum jalan — mulai dulu, baru masukkan uang |
 | Port 8000 tidak bisa diakses dari ESP32 | Izinkan port di firewall (`ufw allow 8000` / `firewalld`) |
 | Foto tersimpan tapi status selalu `ragu` | Periksa pencahayaan, pantulan, dan posisi uang. Fallback Gemini belum diimplementasikan. |

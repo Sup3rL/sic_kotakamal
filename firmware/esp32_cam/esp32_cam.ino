@@ -24,10 +24,14 @@
 #include <Preferences.h>
 
 // ---------- Settings: change these ----------
-const char* WIFI_SSID = "yey";
-const char* WIFI_PASS = "12121212";
-// Laptop running server.py (port 8000). Laptop IP: `ip -4 -br addr` (Linux) or `ipconfig` (Windows).
-const char* SERVER    = "http://10.177.86.180:8000";
+// ---------- Wi-Fi + AI server ----------
+// Values live in secrets.h (not committed). Copy secrets.example.h to secrets.h and fill it in.
+// Leave WIFI_SSID empty ("") to run without Wi-Fi. SERVER = laptop running server.py, port 8000
+// (laptop IP: `ip -4 -br addr` on Linux, `ipconfig` on Windows).
+#include "secrets.h"
+const char* WIFI_SSID = SECRET_WIFI_SSID;
+const char* WIFI_PASS = SECRET_WIFI_PASS;
+const char* SERVER    = SECRET_SERVER;
 const char* CAM_NAME  = "top";     // "top" on the camera above the tray, "side" on the angled one
 
 // ---------- Camera settings: the defaults; change them live over Serial ----------

@@ -81,7 +81,7 @@ def run_serial(port: str, baud: int, bundle):
                 stream_on = True
                 break
         if not stream_on:
-            raise SystemExit("Stream [FEAT] tidak muncul; cek MPU6050 dan firmware/esp32_main/esp.ino.")
+            raise SystemExit("Stream [FEAT] tidak muncul; cek MPU6050 dan firmware/esp32_main/esp32_main.ino.")
 
         print("Prediksi aktif. Tekan Ctrl+C untuk berhenti.")
         while True:

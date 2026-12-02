@@ -26,7 +26,7 @@ Data bersumber dari folder `data_bersih/` (`Normal.csv`, `Diguncang.csv`, `Diang
 
 ### Fitur Input Model (10 Fitur per Detik)
 
-Setiap baris meringkas jendela 1 detik (50 sampel @ 50 Hz, minimal 10 sampel valid) yang dihitung langsung di [firmware/esp32_main/esp.ino](../firmware/esp32_main/esp.ino):
+Setiap baris meringkas jendela 1 detik (50 sampel @ 50 Hz, minimal 10 sampel valid) yang dihitung langsung di [firmware/esp32_main/esp32_main.ino](../firmware/esp32_main/esp32_main.ino):
 
 | Fitur | Keterangan | Peran Fisik |
 |---|---|---|
@@ -131,7 +131,7 @@ Baris = label aktual, Kolom = label prediksi:
 
 ## 6. Penjelasan Logika Program
 
-1. **Ekstraksi fitur di ESP32 ([firmware/esp32_main/esp.ino](../firmware/esp32_main/esp.ino)):**  
+1. **Ekstraksi fitur di ESP32 ([firmware/esp32_main/esp32_main.ino](../firmware/esp32_main/esp32_main.ino)):**  
    Sensor MPU6050 dibaca setiap `20 ms` (`50 Hz`). Setiap `1.000 ms` (minimal 10 sampel valid), ESP32 menghitung 10 fitur statistik (`mean`, `std`, `acc_max/min`, `gyro_max/mean`) dan memasukkannya ke antrean FreeRTOS (`mpuFeatureQueue`) agar task background mengirimkannya melalui `HTTP POST /mpu/predict` tanpa mengganggu pembacaan sensor maupun aktuator donasi. Pengiriman dilewati sementara ketika servo sedang bergerak (`servoBusyUntil`).
 2. **Pelatihan & evaluasi ([ai/mpu6050/train.py](../ai/mpu6050/train.py)):**  
    Script memuat 4 CSV bersih di `data_bersih/`, memvalidasi kelengkapan fitur, keabsahan label/sesi, serta duplikasi baris. Evaluasi dilakukan dengan 3-fold `StratifiedGroupKFold` berbasis `sesi` untuk menghitung metrik *out-of-fold*, lalu `RandomForestClassifier` dilatih ulang pada seluruh 636 baris dan disimpan sebagai bundle `.joblib` beserta `mpu6050_rf_evaluation.json`.
@@ -144,11 +144,12 @@ Baris = label aktual, Kolom = label prediksi:
 
 ### Keterbatasan Model
 - **Satu operator & lokasi terkontrol:** seluruh 12 sesi direkam oleh satu orang di satu tempat; model perlu diuji ulang dengan operator berbeda di kondisi kotak terpasang nyata.
-- **Penanganan getaran servo:** saat inferensi live di `esp.ino`, pengiriman fitur ke `/mpu/predict` dilewati selama `millis() < servoBusyUntil` agar getaran motor servo tidak memicu prediksi `Diguncang`.
+- **Penanganan getaran servo:** saat inferensi live di `esp32_main.ino`, pengiriman fitur ke `/mpu/predict` dilewati selama `millis() < servoBusyUntil` agar getaran motor servo tidak memicu prediksi `Diguncang`.
 
 ### Checklist Kesesuaian Guideline Stage 3
 - **Sudah sesuai pada tahap pemodelan:** dataset sensor real CSV berlabel (636 baris ≥ 150, 4 kelas ≥ 3), alur lengkap `Collect → Clean → Label → Split → Train/Test → Modeling → Evaluation`, algoritma `scikit-learn`, metrik **Accuracy**, **Precision**, **Recall/F1**, dan **Confusion Matrix**, contoh dataset, logika program, serta insight model.
-- **Perlu dilengkapi di luar dokumen ini untuk pengumpulan final:**
-  1. **Respons aktuator fisik (Bagian D, F, H & video):** menghubungkan hasil prediksi `POST /mpu/predict` di `esp.ino` untuk menggerakkan output fisik (mis. buzzer/LED/peringatan LCD saat bukan `Normal`).
-  2. **Dashboard Streamlit (Bagian F & G):** membuat dashboard Streamlit dengan data sensor real-time, hasil prediksi, minimal 1 grafik historis, dan mode simulasi.
-  3. **Pengujian end-to-end & dokumen final:** menambahkan foto wiring/pengujian skenario, lalu menggabungkan laporan ini ke dokumen akhir **`.docx`** beserta video demo **`.mp4`** (3–7 menit).
+- **Sudah diimplementasi di luar pemodelan:**
+  1. **Respons aktuator fisik (Bagian D & F):** `esp32_main.ino` membaca respons `POST /mpu/predict`; kelas bukan `Normal` dengan confidence ≥ 0,65 dua kali berturut-turut membunyikan buzzer (GPIO 4) dan menampilkan `PERINGATAN!` di LCD.
+  2. **Dashboard Streamlit (Bagian G):** `dashboard.py` menampilkan data sensor real-time, hasil prediksi, grafik historis, dan evaluasi model.
+- **Perlu dilengkapi untuk pengumpulan final:**
+  1. **Pengujian end-to-end & dokumen final (Bagian H):** menambahkan foto wiring/pengujian skenario, lalu menggabungkan laporan ini ke dokumen akhir **`.docx`** beserta video demo **`.mp4`** (3–7 menit).

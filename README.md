@@ -1,6 +1,16 @@
 # Smart Kotak Amal — Team BesokKamis
 
-Proyek SIC Batch 8 Stage 3: kotak amal berbasis ESP32 dengan pencatatan donasi dan klasifikasi gerakan MPU6050.
+Proyek SIC Batch 8 Stage 3: kotak amal berbasis ESP32 yang membaca nominal uang dari foto ESP32-CAM
+(YOLO26n/ONNX) dan mengklasifikasikan gerakan kotak dari MPU6050 (Random Forest: Normal, Diguncang, Diangkat,
+Terguling). Semua inferensi berjalan di laptop lewat `server.py`; komunikasi memakai HTTP di Wi-Fi lokal.
+
+## Alur sistem
+
+```text
+IR → ESP32 utama → trigger → ESP32-CAM → POST /capture → server.py (YOLO) → GET /lcd → LCD "Terima kasih! Rp…"
+MPU6050 → ESP32 utama (10 fitur/detik) → POST /mpu/predict → server.py (Random Forest) → respons → buzzer + LCD
+server.py → /dashboard.json, /mpu/history → dashboard.py (Streamlit)
+```
 
 ## Struktur folder
 
@@ -12,15 +22,16 @@ ai/
   setup.bat                Setup environment AI di Windows
 data/                      Dataset fitur dan sampel 50 Hz sebelum cleaning
 data_bersih/               Dataset hasil cleaning + ringkasan cleaning
-docs/                      Panduan penggunaan, dokumen dataset, dan guideline SIC
+docs/                      Panduan, alur workflow, laporan modeling, dokumen dataset, guideline SIC
 firmware/
-  esp32_main/esp.ino        ESP32 utama: MPU6050, sensor, servo, Serial/HTTP
-  esp32_cam/cam.ino         ESP32-CAM: capture dan kirim foto lewat HTTP
-  tests/ir_test.ino         Uji sensor IR
+  esp32_main/esp32_main.ino ESP32 utama: IR, servo, LED, VL53L0X, LCD, MPU6050, buzzer, HTTP
+  esp32_cam/esp32_cam.ino   ESP32-CAM: capture dan kirim foto lewat HTTP
+  */secrets.example.h       Template Wi-Fi + alamat server; salin ke secrets.h (tidak di-commit)
 photos/                    Foto kamera
-scripts/                   Rekam, cleaning, dan utilitas CSV
+scripts/                   record.py, clean_data.py, uji_skenario.py, dan utilitas CSV
 server.py                  Server deteksi uang + klasifikasi MPU melalui HTTP
-photo_receiver.py          Receiver foto lama tanpa deteksi
+dashboard.py               Dashboard Streamlit (data live dari server.py)
+hasil/                     Output server (log, total, foto berkotak); dibuat otomatis, tidak di-commit
 ```
 
 ## Kerja dengan dataset MPU6050
@@ -36,13 +47,33 @@ python ai/mpu6050/train.py
 Model dilatih dari sepuluh fitur per detik di `data_bersih/<Label>.csv`. Evaluasi memisahkan data berdasarkan sesi agar baris dari rekaman yang sama tidak bocor ke data latih dan validasi. Model dan laporan evaluasi ada di `ai/mpu6050/models/`.
 
 Untuk prediksi live, jalankan `server.py`. ESP32 main mengirim fitur MPU setiap detik lewat HTTP/Wi-Fi;
-tidak perlu menjalankan prediksi melalui Serial. Pastikan firmware `firmware/esp32_main/esp.ino`
-sudah diunggah dan alamat `SERVER` menunjuk ke IP laptop. Hasil muncul di terminal server dan
-`http://localhost:8000/mpu/latest`. Prediksi belum mengendalikan aktuator ESP32.
+tidak perlu menjalankan prediksi melalui Serial. Pastikan firmware `firmware/esp32_main/esp32_main.ino`
+sudah diunggah dan alamat `SERVER` menunjuk ke IP laptop. Hasil muncul di terminal server, dashboard, dan
+`http://localhost:8000/mpu/latest`. Jika kelas bahaya muncul dengan confidence ≥ 0,65 dua detik berturut-turut,
+ESP32 main membunyikan buzzer (GPIO 4) dan menampilkan `PERINGATAN!` di LCD.
+
+Hasil evaluasi model gerakan (3-fold, dipisah per sesi, 636 baris): accuracy 89,8%, macro F1 90,0%.
+Detail: [docs/Laporan_Modeling_MPU6050.md](docs/Laporan_Modeling_MPU6050.md). Model uang:
+[docs/Laporan_Modeling_Uang_YOLO.md](docs/Laporan_Modeling_Uang_YOLO.md).
+
+## Dashboard Streamlit
+
+```bash
+ai/.venv/bin/streamlit run dashboard.py      # Linux
+ai\.venv\Scripts\streamlit run dashboard.py   # Windows
+```
+
+Dashboard membaca data live dari `server.py` (`/dashboard.json`, `/mpu/history`), jadi `server.py` dan
+ESP32 utama harus sudah berjalan. Detail di
+[docs/HOW_TO_USE.md](docs/HOW_TO_USE.md#7a-dashboard-streamlit).
 
 ## Panduan
 
 - Panduan menjalankan sistem: [docs/HOW_TO_USE.md](docs/HOW_TO_USE.md)
+- Draf laporan akhir SIC: [docs/Laporan_Akhir_Smart_Kotak_Amal.docx](docs/Laporan_Akhir_Smart_Kotak_Amal.docx) (bagian bertanda kuning diisi tim)
+- Skema rangkaian: [docs/Skema_Rangkaian.png](docs/Skema_Rangkaian.png) · naskah video: [docs/Naskah_Video_Demo.md](docs/Naskah_Video_Demo.md)
+- Uji skenario bagian H: `scripts/uji_skenario.py` (lihat HOW_TO_USE bagian 7b)
+- Alur kerja sistem end-to-end: [docs/Alur_Workflow_Sistem.md](docs/Alur_Workflow_Sistem.md)
 - Alur pengumpulan dan cleaning dataset: [dokumen DOCX](docs/Alur_Pengumpulan_dan_Cleaning_Dataset.docx)
 - Guideline Study Case: [dokumen PDF](<docs/Study Case Guideline Stage 3 - SIC 8 + LLM (1).pdf>)
 
