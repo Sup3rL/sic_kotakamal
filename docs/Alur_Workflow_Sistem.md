@@ -14,7 +14,7 @@ Dokumen ini menjelaskan alur kerja lengkap dari awal hingga akhir beserta bagaim
 | **Cleaning Dataset** | [scripts/clean_data.py](../scripts/clean_data.py) | Bersihkan data servo, transisi, format, & validasi label dari `data/` ke `data_bersih/` |
 | **Training MPU** | [ai/mpu6050/train.py](../ai/mpu6050/train.py) | Latih & evaluasi Random Forest (`3-fold StratifiedGroupKFold` per sesi) → simpan `mpu6050_rf.joblib` & laporan JSON |
 | **Inferensi MPU** | [ai/mpu6050/predict.py](../ai/mpu6050/predict.py) | Muat `mpu6050_rf.joblib` dan jalankan prediksi 10 fitur gerakan |
-| **Inferensi Uang** | [ai/money/predict.py](../ai/money/predict.py) | Class `MoneyDetector` memakai `onnxruntime` + OpenCV untuk `uang_v2.onnx` |
+| **Inferensi Uang** | [ai/money/predict.py](../ai/money/predict.py) | Class `MoneyDetector` memakai `onnxruntime` + OpenCV; `server.py` memakai `uang_kertas_v2.onnx` |
 | **Server Pusat** | [server.py](../server.py) | Server HTTP port `8000`: satukan ESP32-CAM, ESP32 utama, kedua model AI, log/JSON hasil, dan dashboard web |
 
 ---
@@ -28,14 +28,14 @@ flowchart TD
         R2 --> R3["scripts/clean_data.py -> data_bersih/"]
         R3 --> R4["ai/mpu6050/train.py"]
         R4 --> M1["ai/mpu6050/models/mpu6050_rf.joblib"]
-        M2["ai/money/models/uang_v2.onnx"]
+        M2["ai/money/models/uang_kertas_v2.onnx"]
     end
 
     subgraph LIVE_DONASI["2A. Alur Donasi (ESP32 Utama + CAM + Server)"]
         D1["IR FC-51 GPIO 18 deteksi uang"] --> D2["MOSFET LED GPIO 26 ON + tunggu tenang"]
         D2 --> D3["ESP32 Utama pulse GPIO 27 -> CAM GPIO 13"]
         D3 --> D4["esp32_cam.ino ambil JPEG -> POST /capture?cam=top"]
-        D4 --> D5["server.py -> MoneyDetector (uang_v2.onnx)"]
+        D4 --> D5["server.py -> MoneyDetector (uang_kertas_v2.onnx)"]
         D5 --> D6["Simpan foto, hasil/, & update total.json"]
         D3 -->|"Setelah CAPTURE_MS 1 s"| D7["Servo Lubang GPIO 17 TUTUP"]
         D7 --> D8["Servo Nampan GPIO 25 NAIK (uang jatuh ke brankas)"]
@@ -79,7 +79,7 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
 
 1. **Laptop ([server.py](../server.py)):**
    - Memuat `hasil/total.json` (agar akumulasi nominal donasi sebelumnya tidak hilang).
-   - Memuat model deteksi uang (`ai/money/models/uang_v2.onnx`) via `MoneyDetector`.
+   - Memuat model deteksi uang (`ai/money/models/uang_kertas_v2.onnx`, 7 kelas uang kertas) via `MoneyDetector`.
    - Memuat model gerakan (`ai/mpu6050/models/mpu6050_rf.joblib`) via `load_mpu_bundle()`.
    - Membuka server HTTP multithread (`ThreadingHTTPServer`) di port **`8000`**.
 2. **ESP32 Utama ([firmware/esp32_main/esp32_main.ino](../firmware/esp32_main/esp32_main.ino)):**

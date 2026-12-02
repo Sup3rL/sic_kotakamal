@@ -48,6 +48,8 @@ LOG_FILE = OUT_DIR / "log.txt"
 MPU_LOG_FILE = OUT_DIR / "mpu_log.txt"
 TOTAL_FILE = OUT_DIR / "total.json"
 LCD_CAM = "top"   # hanya kamera ini yang dihitung (kalau nanti ada "side", donasi tidak terhitung dobel)
+# Model uang kertas saja (7 kelas k1000..k100000); koin tidak dibaca kamera.
+MONEY_MODEL = HERE / "ai" / "money" / "models" / "uang_kertas_v2.onnx"
 
 _lock = threading.Lock()
 _mpu_lock = threading.Lock()
@@ -562,8 +564,8 @@ if __name__ == "__main__":
     OUT_DIR.mkdir(exist_ok=True)
     load_total()
     try:
-        Handler.detector = MoneyDetector()
-        print(f"AI dimuat: model uang_v2.onnx. Mulai mendengarkan di port {PORT}...")
+        Handler.detector = MoneyDetector(str(MONEY_MODEL))
+        print(f"AI dimuat: model {MONEY_MODEL.name}. Mulai mendengarkan di port {PORT}...")
     except Exception as e:
         print(f"GAGAL memuat AI: {e}")
         print("Jalankan dari folder ai/ pakai venv AI (.venv/bin/python ../server.py)")

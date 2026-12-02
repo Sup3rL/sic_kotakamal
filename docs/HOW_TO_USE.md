@@ -10,7 +10,7 @@ gerakan MPU6050 dari fitur sensor. Instruksi tersedia untuk **Linux (Arch)** dan
 ```
 Deteksi uang:
 ESP32-CAM foto → POST http://<ip-laptop>:8000/capture?cam=top
-   → server.py → model uang (uang_v2.onnx) → simpan hasil foto dan log
+   → server.py → model uang kertas (uang_kertas_v2.onnx) → simpan hasil foto dan log
 
 Klasifikasi MPU6050:
 MPU6050 → ESP32 main → HTTP POST /mpu/predict lewat Wi-Fi
@@ -39,7 +39,7 @@ sic_kotakamal/
 ├── ai/
 │   ├── money/
 │   │   ├── predict.py  # deteksi uang dari foto
-│   │   └── models/     # uang_v2.onnx (default), uang_kertas_v2.onnx (alternatif)
+│   │   └── models/     # uang_kertas_v2.onnx (dipakai server.py), uang_v2.onnx (12 kelas, default CLI)
 │   ├── mpu6050/        # train.py, predict.py, models/*.joblib + laporan evaluasi
 │   ├── requirements.txt
 │   ├── setup.bat       # setup sekali (Windows)
