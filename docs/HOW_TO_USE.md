@@ -225,7 +225,7 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
   Alamat 0x27/0x3F dideteksi otomatis. Layar kosong/kotak-kotak → putar potensiometer biru di belakang.
 - Library: **LiquidCrystal I2C** (Frank de Brabander).
 - Di `firmware/esp32_main/esp.ino` samakan `WIFI_SSID`, `WIFI_PASS`, `SERVER` dengan `firmware/esp32_cam/cam.ino`.
-- Alur layar: `Kotak Amal / Silakan berinfaq` ⇄ `Terkumpul / Rp…` → `Uang terdeteksi` →
+- Alur layar: `Kotak Amal / Silakan berinfaq` → `Uang terdeteksi` →
   `Menghitung...` → `Terima kasih! / Rp10.000` (status `ok`) atau `Terima kasih! / Semoga berkah`
   (status `ragu`/`kosong`/server mati — nominal tidak ditampilkan supaya tidak salah).
 - Saat nampan (`GPIO 25`) naik membuang uang ke brankas, servo penutup lubang (`GPIO 17`) otomatis menutup lubang pemasukan lalu membukanya lagi setelah nampan rata kembali.
@@ -238,7 +238,7 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
   - `c` — jalankan satu siklus donasi lengkap
   - `p` — kirim trigger foto ke ESP32-CAM
   - `d` / `g` — miringkan nampan servo sekali / toggle servo penutup lubang (GPIO 17)
-  - `b` / `l` — uji buzzer (GPIO 4) / nyala-matikan relay LED
+  - `b` / `l` — uji buzzer (GPIO 4) / nyala-matikan MOSFET LED
   - `i` / `v` / `m` — cek IR / toggle live VL53L0X / toggle live MPU6050
   - angka (mis. `150`) — gerakkan servo nampan (`GPIO 25`) ke sudut tertentu
   - `f` / `r` — toggle stream `[FEAT]` / `[RAW]` (dipakai otomatis oleh `scripts/record.py`)
