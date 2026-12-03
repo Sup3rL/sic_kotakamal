@@ -1,0 +1,15 @@
+# Tema dashboard Kotak Amal Cerdas: zamrud + hijau daun di atas mint pucat (detail di dashboard.py)
+[theme]
+base = "light"
+primaryColor = "#1F7A55"
+backgroundColor = "#EEF5F0"
+secondaryBackgroundColor = "#E2EEE7"
+textColor = "#10241B"
+font = "sans serif"
+
+[client]
+# sembunyikan tombol Deploy dan menu developer
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false

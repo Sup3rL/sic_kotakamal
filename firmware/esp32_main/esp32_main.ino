@@ -14,7 +14,10 @@
  * The LCD works without Wi-Fi too: then it shows the steps and "Terima kasih!" without an amount.
  * The MPU6050 is read the whole time (50 Hz) and summarised once per second. The 10 features are
  * posted over Wi-Fi to server.py for Random Forest inference, and the buzzer + LCD react to the
- * predicted motion class (Normal / Diguncang / Diangkat / Terguling). Type "f" to print those rows
+ * predicted motion class (Normal / Diguncang / Diangkat / Terguling). The server reply also carries
+ * a buzzer command from the dashboard's Panel Pengurus: "stop" clears the current alarm (it rings
+ * again only if the box keeps moving), "mute" keeps the buzzer silent while the dashboard has it
+ * switched off. The vault fullness (%) rides along in the same POST. Type "f" to print those rows
  * as "[FEAT] {...}" and "r" for raw samples when recording the Stage 3 dataset.
  *
  * Board: "ESP32 Dev Module" (or "DOIT ESP32 DEVKIT V1"). NOT "AI Thinker ESP32-CAM".
@@ -141,6 +144,7 @@ volatile unsigned long lastMpuResponseMs = 0;
 uint8_t alertStreak = 0, normalStreak = 0;
 bool buzzerOn = false;
 unsigned long buzzerTestUntil = 0;
+volatile bool buzzerMuted = false;   // buzzer switched off on the dashboard (server reply "buzzer":"mute")
 
 void setBuzzerRaw(bool on) {
   if (buzzerOn == on) return;
@@ -188,6 +192,34 @@ bool parseMpuResponse(const String& json, String& label, float& conf) {
   return true;
 }
 
+// Reads "buzzer":"normal"|"mute"|"stop" from the server reply ("" if the field is missing).
+String parseBuzzerCommand(const String& json) {
+  int k = json.indexOf("\"buzzer\"");
+  if (k < 0) return "";
+  int colon = json.indexOf(':', k + 8);
+  int q1 = json.indexOf('"', colon + 1);
+  int q2 = json.indexOf('"', q1 + 1);
+  if (colon < 0 || q1 < 0 || q2 <= q1) return "";
+  return json.substring(q1 + 1, q2);
+}
+
+// Runs after updateMpuAlarmFromPrediction() for the same reply.
+void applyBuzzerCommand(const String& cmd) {
+  if (cmd == "stop") {
+    alertStreak = 0;            // needs MPU_CONFIRM_COUNT new alerts before it rings again
+    normalStreak = 0;
+    portENTER_CRITICAL(&mpuMux);
+    activeAlarm = ALARM_NONE;
+    portEXIT_CRITICAL(&mpuMux);
+    Serial.println("[BUZZER] alarm dihentikan dari dashboard");
+  }
+  bool mute = (cmd == "mute");
+  if (mute != buzzerMuted) {
+    buzzerMuted = mute;
+    Serial.printf("[BUZZER] %s dari dashboard\n", mute ? "dimatikan" : "dinyalakan kembali");
+  }
+}
+
 void updateMpuAlarmFromPrediction(const String& label, float conf) {
   MpuAlarm mapped = ALARM_NONE;
   if (label == "Diguncang") mapped = ALARM_SHAKE;
@@ -222,11 +254,19 @@ void buzzerTick() {
   }
 
   portENTER_CRITICAL(&mpuMux);
-  if (activeAlarm != ALARM_NONE && nowMs - lastMpuResponseMs > ALARM_STALE_MS) {
+  bool stale = nowMs - lastMpuResponseMs > ALARM_STALE_MS;
+  if (activeAlarm != ALARM_NONE && stale) {
     activeAlarm = ALARM_NONE;
   }
+  if (stale) buzzerMuted = false;   // no server -> no dashboard control; never stay muted offline
   MpuAlarm a = activeAlarm;
+  bool muted = buzzerMuted;
   portEXIT_CRITICAL(&mpuMux);
+
+  if (muted) {                      // switched off on the dashboard: alarm still tracked (LCD), buzzer silent
+    setBuzzerRaw(false);
+    return;
+  }
 
   switch (a) {
     case ALARM_SHAKE: setBuzzerRaw((nowMs % 240) < 120); break;  // beep cepat
@@ -461,7 +501,8 @@ void mpuHttpWorker(void* parameter) {
                 + ",\"acc_max\":" + String(row.accMax, 5)
                 + ",\"acc_min\":" + String(row.accMin, 5)
                 + ",\"gyro_max\":" + String(row.gyroMax, 3)
-                + ",\"gyro_mean\":" + String(row.gyroMean, 3) + "}";
+                + ",\"gyro_mean\":" + String(row.gyroMean, 3)
+                + ",\"isi_brankas\":" + String(fullnessPct) + "}";   // -1 = not measured yet
 
     HTTPClient http;
     http.setConnectTimeout(700);
@@ -476,6 +517,7 @@ void mpuHttpWorker(void* parameter) {
       float conf = 0.0f;
       if (parseMpuResponse(result, label, conf)) {
         updateMpuAlarmFromPrediction(label, conf);
+        applyBuzzerCommand(parseBuzzerCommand(result));
       }
     } else {
       Serial.printf("[AI MPU] HTTP %d\n", code);

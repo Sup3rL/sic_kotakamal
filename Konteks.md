@@ -169,6 +169,15 @@ Dokumen alur pengumpulan dan cleaning dataset: docs/Alur_Pengumpulan_dan_Cleanin
 - Pin firmware utama ada di firmware/esp32_main/esp32_main.ino; firmware kamera di firmware/esp32_cam/esp32_cam.ino.
 - Utamakan yang selesai sebelum 14 Desember 2026.
 
-
+#linux
 cd ai && .venv/bin/python ../server.py
 ai/.venv/bin/streamlit run dashboard.py
+
+
+#windows
+ai\.venv\Scripts\python server.py
+ai\.venv\Scripts\python -m streamlit run dashboard.py
+
+#Kalau mau reset dashboard (Windows)
+ai\.venv\Scripts\python scripts/reset_data.py
+konfirmasi reset dengan ketik 'reset'

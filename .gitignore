@@ -4,3 +4,6 @@ __pycache__/
 hasil/
 # Kredensial firmware (salin dari secrets.example.h)
 firmware/**/secrets.h
+
+# Streamlit: API key / rahasia lokal
+.streamlit/secrets.toml

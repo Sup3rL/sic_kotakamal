@@ -2,9 +2,23 @@
 
 Endpoint HTTP (port 8000):
     POST /capture?cam=top   <- dari ESP32-CAM (firmware/esp32_cam/esp32_cam.ino)
-    POST /mpu/predict       <- fitur MPU6050 per detik dari ESP32 main
+    POST /mpu/predict       <- fitur MPU6050 per detik dari ESP32 main (+ "isi_brankas" persen, opsional)
     GET  /mpu/latest        -> prediksi MPU terbaru
     GET  /mpu/history       -> riwayat prediksi MPU + fitur (untuk dashboard Streamlit)
+    GET  /donasi/history    -> riwayat deteksi uang dari hasil/log.txt (untuk dashboard Streamlit)
+
+Kontrol dari Panel Pengurus (dashboard Streamlit):
+    GET  /admin/state                  -> status buzzer (nyala/mati), waktu stop/reset terakhir, log aksi
+    POST /admin/buzzer/stop            -> hentikan alarm yang sedang bunyi (bunyi lagi kalau kotak
+                                          masih digerakkan)
+    POST /admin/buzzer/mute?on=1|0     -> matikan buzzer (on=1) sampai dinyalakan lagi (on=0)
+    GET  /ragu                         -> daftar foto yang nominalnya ragu (perlu dicek manual)
+    GET  /ragu/foto?nama=<nama>        -> foto berkotak untuk dicek
+    POST /admin/ragu/cek?nama=<nama>&nominal=<rupiah>
+                                       -> simpan hasil cek manual; nominal > 0 ditambahkan ke total infak
+                                          (dicatat di log.txt dengan status=manual), 0 = bukan uang
+Perintah buzzer dikirim ke ESP32 main lewat balasan POST /mpu/predict, field "buzzer":
+    "normal" | "mute" (buzzer dimatikan dari dashboard) | "stop" (sekali, lalu kembali normal)
 
 Setiap foto masuk langsung dideteksi:
     - photos/<cam>/<waktu>.jpg     foto asli
@@ -13,6 +27,9 @@ Setiap foto masuk langsung dideteksi:
     - hasil/latest.json            hasil deteksi terakhir (untuk dashboard/browser)
     - hasil/total.json             total terkumpul (untuk LCD di ESP32 main)
     - hasil/mpu_log.txt            riwayat prediksi MPU
+    - hasil/ragu/<waktu>.jpg/.json foto yang nominalnya ragu + status cek manual pengurus
+    - hasil/admin.json             waktu reset data terakhir (ditulis scripts/reset_data.py)
+    - hasil/admin_log.txt          log aksi pengurus (hentikan alarm, alarm on/off)
 
 LCD di ESP32 main membaca GET /lcd  ->  "seq;status;total;terkumpul"   mis. "12;ok;10000;150000"
     seq        naik 1 tiap foto dari kamera LCD_CAM (ESP32 tahu ada hasil baru)
@@ -26,6 +43,7 @@ Browser: http://localhost:8000  -> foto terakhir + hasil deteksi terakhir.
 """
 import html
 import json
+import re
 import socket
 import sys
 import threading
@@ -47,6 +65,11 @@ OUT_DIR = HERE / "hasil"
 LOG_FILE = OUT_DIR / "log.txt"
 MPU_LOG_FILE = OUT_DIR / "mpu_log.txt"
 TOTAL_FILE = OUT_DIR / "total.json"
+ADMIN_FILE = OUT_DIR / "admin.json"
+ADMIN_LOG_FILE = OUT_DIR / "admin_log.txt"
+RAGU_DIR = OUT_DIR / "ragu"
+NAMA_FOTO = re.compile(r"^\d{8}_\d{6}_\d{3}$")   # nama file dari /capture, mis. 20261203_210512_123
+STOP_VALID_S = 30   # perintah "hentikan alarm" hangus kalau ESP32 tidak mengambilnya dalam 30 detik
 LCD_CAM = "top"   # hanya kamera ini yang dihitung (kalau nanti ada "side", donasi tidak terhitung dobel)
 # Model uang kertas saja (7 kelas k1000..k100000); koin tidak dibaca kamera.
 # uang_kertas_kotak_v2 = uang_kertas_v2 yang di-fine-tune dengan ±285 foto ESP32-CAM dari kotak sendiri.
@@ -56,8 +79,14 @@ _lock = threading.Lock()
 _mpu_lock = threading.Lock()
 lcd_state = {"seq": 0, "status": "-", "total": 0, "terkumpul": 0}
 mpu_state = {"waktu": None, "label": None, "confidence": None}
+vault_state = {"persen": None, "waktu": None}   # isi brankas dari VL53L0X (dikirim bersama fitur MPU)
 mpu_features = {}
 mpu_history = deque(maxlen=600)   # ±10 menit @1 Hz, terbaru di depan
+_admin_lock = threading.Lock()
+_ragu_lock = threading.Lock()
+# buzzer_mati sengaja tidak disimpan ke file: kalau server restart, buzzer kembali nyala (aman).
+admin_state = {"buzzer_mati": False, "buzzer_mati_sejak": None,
+               "stop_pending_sejak": None, "stop_terakhir": None, "reset_terakhir": None}
 HTML_HISTORY_ROWS = 15
 
 MPU_FEATURE_KEYS = (
@@ -74,6 +103,125 @@ def load_total():
         lcd_state["terkumpul"] = int(d.get("terkumpul", 0))
     except (OSError, ValueError):
         pass
+
+
+def load_admin():
+    try:
+        d = json.loads(ADMIN_FILE.read_text(encoding="utf-8"))
+        admin_state["reset_terakhir"] = d.get("reset_terakhir")
+    except (OSError, ValueError):
+        pass
+
+
+def append_admin_log(text):
+    ADMIN_LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with ADMIN_LOG_FILE.open("a", encoding="utf-8") as f:
+        f.write(f"{now():%Y-%m-%d %H:%M:%S} | {text}\n")
+
+
+def read_admin_log(limit=30):
+    try:
+        lines = ADMIN_LOG_FILE.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    rows = []
+    for line in lines[-limit:]:
+        waktu, _, aksi = line.partition(" | ")
+        if aksi:
+            rows.append({"waktu": waktu.replace(" ", "T"), "aksi": aksi})
+    return rows[::-1]
+
+
+def admin_snapshot():
+    with _admin_lock:
+        d = dict(admin_state)
+    d["stop_pending"] = d.pop("stop_pending_sejak") is not None
+    return d
+
+
+def buzzer_command():
+    """Perintah buzzer untuk ESP32 main, dikirim di balasan POST /mpu/predict."""
+    with _admin_lock:
+        if admin_state["buzzer_mati"]:
+            admin_state["stop_pending_sejak"] = None
+            return "mute"
+        sejak = admin_state["stop_pending_sejak"]
+        if sejak is not None:
+            admin_state["stop_pending_sejak"] = None
+            if (now() - datetime.fromisoformat(sejak)).total_seconds() <= STOP_VALID_S:
+                return "stop"
+    return "normal"
+
+
+def parse_money_log():
+    """hasil/log.txt -> list donasi. Contoh baris:
+    2026-12-02 02:10:12 | 02:10:12 cam=top status=ok total=Rp10.000 n=1 k10000@0.93"""
+    try:
+        lines = LOG_FILE.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return []
+    pat = re.compile(r"^(\S+ \S+) \| \S+ cam=(\S+) status=(\S+) total=Rp([\d.]+) n=(\d+)\s*(.*)$")
+    rows = []
+    for line in lines:
+        m = pat.match(line.strip())
+        if m and m[2] == LCD_CAM:
+            rows.append({"waktu": m[1].replace(" ", "T"), "status": m[3],
+                         "nominal": int(m[4].replace(".", "")), "jumlah_uang": int(m[5]), "deteksi": m[6]})
+    return rows
+
+
+def simpan_ragu(nama, ts, cam, items, gambar):
+    """Foto berstatus ragu disimpan terpisah agar pengurus bisa mengecek nominalnya sendiri."""
+    RAGU_DIR.mkdir(parents=True, exist_ok=True)
+    if gambar is not None:
+        import cv2
+        cv2.imwrite(str(RAGU_DIR / f"{nama}.jpg"), gambar)
+    tebakan = sum(int(d.get("nominal", 0)) for d in items)
+    meta = {"nama": nama, "waktu": ts.isoformat(), "cam": cam, "tebakan": tebakan,
+            "items": [{k: d.get(k) for k in ("kelas", "nominal", "confidence")} for d in items],
+            "dicek": False, "nominal_cek": None, "dicek_pada": None}
+    (RAGU_DIR / f"{nama}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def daftar_ragu():
+    rows = []
+    for f in sorted(RAGU_DIR.glob("*.json"), reverse=True) if RAGU_DIR.exists() else []:
+        try:
+            rows.append(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    return rows
+
+
+def cek_ragu(nama, nominal):
+    """Simpan hasil cek manual. Mengembalikan (kode HTTP, pesan)."""
+    if not NAMA_FOTO.match(nama or ""):
+        return 400, "nama foto tidak valid"
+    if nominal < 0 or nominal > 100_000_000:
+        return 400, "nominal tidak valid"
+    f = RAGU_DIR / f"{nama}.json"
+    with _ragu_lock:
+        try:
+            meta = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return 404, "foto tidak ditemukan"
+        if meta.get("dicek"):
+            return 409, "foto ini sudah dicek"
+        meta.update(dicek=True, nominal_cek=nominal, dicek_pada=now().isoformat(timespec="seconds"))
+        f.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+    if nominal > 0:
+        with _lock:
+            lcd_state["terkumpul"] += nominal
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
+            TOTAL_FILE.write_text(json.dumps({"seq": lcd_state["seq"], "terkumpul": lcd_state["terkumpul"]}),
+                                  encoding="utf-8")
+        # dicatat di waktu foto, supaya masuk ke hari infak yang benar
+        ts = datetime.fromisoformat(meta["waktu"])
+        append_log(f"{ts:%Y-%m-%d %H:%M:%S} | {ts:%H:%M:%S} cam={meta.get('cam', LCD_CAM)} status=manual "
+                   f"total={format_rp(nominal)} n=0 dicek={nama}")   # tampil di dashboard sebagai infak masuk
+    else:
+        append_admin_log(f"Foto {datetime.fromisoformat(meta['waktu']):%H.%M} dicek manual: bukan uang")
+    return 200, "tersimpan"
 
 
 def update_lcd_state(status, total):
@@ -392,6 +540,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/mpu/predict":
             self._handle_mpu_predict()
             return
+        if url.path.startswith("/admin/"):
+            self._handle_admin(url)
+            return
         if url.path != "/capture":
             self.send_error(404)
             return
@@ -425,6 +576,13 @@ class Handler(BaseHTTPRequestHandler):
             cv2.imwrite(str(of / path.name), hasil["result"])
         if cam == LCD_CAM:
             update_lcd_state(hasil["status"], hasil["total"])
+            if hasil["status"] == "ragu":
+                gambar = hasil.get("result")
+                if gambar is None:
+                    import cv2
+                    import numpy as np
+                    gambar = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+                simpan_ragu(path.stem, ts, cam, hasil["items"], gambar)
         latest = {"waktu": ts.isoformat(), "cam": cam, "foto": str(path), **{k: hasil[k] for k in ("status", "total", "items")}}
         OUT_DIR.mkdir(parents=True, exist_ok=True)
         (OUT_DIR / "latest.json").write_text(json.dumps(latest, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -439,7 +597,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _handle_mpu_predict(self):
-        global mpu_state, mpu_features
+        global mpu_state, mpu_features, vault_state
         length = int(self.headers.get("Content-Length", 0))
         if length <= 0 or length > 4096:
             self._send_json(400, {"error": "body JSON kosong atau terlalu besar"})
@@ -463,14 +621,59 @@ class Handler(BaseHTTPRequestHandler):
             "label": prediction["label"],
             "confidence": prediction["confidence"],
         }
+        try:
+            isi = int(features.get("isi_brankas", -1))
+        except (TypeError, ValueError):
+            isi = -1
         with _mpu_lock:
             mpu_state = result
             mpu_features = clean_features
+            if 0 <= isi <= 100:
+                vault_state = {"persen": isi, "waktu": result["waktu"]}
             mpu_history.appendleft({**result, **clean_features})
         line = f"{result['waktu']} | label={result['label']} confidence={result['confidence']:.3f}"
         print(f"[MPU] {line}")
         append_mpu_log(line)
-        self._send_json(200, result)
+        self._send_json(200, {**result, "buzzer": buzzer_command()})
+
+    def _handle_admin(self, url):
+        # presisi mikrodetik: dashboard membandingkan dengan waktu prediksi MPU di detik yang sama
+        waktu = now().isoformat()
+        if url.path == "/admin/ragu/cek":
+            q = parse_qs(url.query)
+            try:
+                nominal = int(q.get("nominal", [""])[0])
+            except ValueError:
+                self._send_json(400, {"error": "nominal harus angka"})
+                return
+            kode, pesan = cek_ragu(q.get("nama", [""])[0], nominal)
+            with _lock:
+                terkumpul = lcd_state["terkumpul"]
+            self._send_json(kode, {"pesan": pesan, "terkumpul": terkumpul})
+            return
+        if url.path == "/admin/buzzer/stop":
+            with _admin_lock:
+                admin_state["stop_pending_sejak"] = waktu
+                admin_state["stop_terakhir"] = waktu
+            append_admin_log("Alarm dihentikan dari dashboard")
+        elif url.path == "/admin/buzzer/mute":
+            on = parse_qs(url.query).get("on", ["1"])[0] in ("1", "true", "on")
+            with _admin_lock:
+                berubah = admin_state["buzzer_mati"] != on
+                admin_state["buzzer_mati"] = on
+                admin_state["buzzer_mati_sejak"] = waktu if on else None
+                if not on:
+                    # alarm lama tidak langsung bunyi lagi saat buzzer dinyalakan kembali
+                    admin_state["stop_pending_sejak"] = waktu
+                    admin_state["stop_terakhir"] = waktu
+            if berubah:
+                append_admin_log("Alarm diubah ke Off dari dashboard" if on else "Alarm dikembalikan ke On")
+        else:
+            self._send_json(404, {"error": "endpoint admin tidak dikenal"})
+            return
+        with _lock:
+            terkumpul = lcd_state["terkumpul"]
+        self._send_json(200, {**admin_snapshot(), "terkumpul": terkumpul})
 
     def _dashboard_payload(self):
         with _lock:
@@ -478,6 +681,7 @@ class Handler(BaseHTTPRequestHandler):
         with _mpu_lock:
             mpu = dict(mpu_state)
             feats = dict(mpu_features)
+            vault = dict(vault_state)
             hist = list(mpu_history)[:HTML_HISTORY_ROWS]
         p = latest_photo()
         photo = None
@@ -499,6 +703,8 @@ class Handler(BaseHTTPRequestHandler):
             "mpu_features": feats,
             "mpu_history": hist,
             "terkumpul": lcd["terkumpul"],
+            "admin": admin_snapshot(),
+            "isi_brankas": vault,
             "photo": photo,
             "money": money,
         }
@@ -522,6 +728,25 @@ class Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/dashboard.json":
             self._send_json(200, self._dashboard_payload())
+            return
+        if url.path == "/donasi/history":
+            self._send_json(200, parse_money_log())
+            return
+        if url.path == "/admin/state":
+            with _lock:
+                terkumpul = lcd_state["terkumpul"]
+            self._send_json(200, {**admin_snapshot(), "terkumpul": terkumpul, "log": read_admin_log()})
+            return
+        if url.path == "/ragu":
+            self._send_json(200, daftar_ragu())
+            return
+        if url.path == "/ragu/foto":
+            nama = parse_qs(url.query).get("nama", [""])[0]
+            f = RAGU_DIR / f"{nama}.jpg"
+            if not NAMA_FOTO.match(nama) or not f.is_file():
+                self.send_error(404, "foto tidak ditemukan")
+                return
+            self._send_bytes("image/jpeg", f.read_bytes())
             return
         if url.path == "/latest.jpg":
             p = latest_photo()
@@ -564,6 +789,7 @@ if __name__ == "__main__":
     PHOTO_DIR.mkdir(exist_ok=True)
     OUT_DIR.mkdir(exist_ok=True)
     load_total()
+    load_admin()
     try:
         Handler.detector = MoneyDetector(str(MONEY_MODEL))
         print(f"AI dimuat: model {MONEY_MODEL.name}. Mulai mendengarkan di port {PORT}...")
@@ -581,6 +807,6 @@ if __name__ == "__main__":
     except OSError:
         ip = "<ip-laptop>"
     print(f"Server jalan. Di secrets.h (esp32_cam & esp32_main): SECRET_SERVER = \"http://{ip}:{PORT}\"")
-    print(f"Terkumpul sejauh ini: Rp{lcd_state['terkumpul']:,} (reset: hapus hasil/total.json)".replace(",", "."))
+    print(f"Terkumpul sejauh ini: Rp{lcd_state['terkumpul']:,} (reset semua data: python scripts/reset_data.py)".replace(",", "."))
     print(f"Foto: {PHOTO_DIR}  |  Hasil: {OUT_DIR}  |  MPU: POST /mpu/predict  |  Browser: http://localhost:{PORT}")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

@@ -58,14 +58,46 @@ Detail: [docs/Laporan_Modeling_MPU6050.md](docs/Laporan_Modeling_MPU6050.md). Mo
 
 ## Dashboard Streamlit
 
+Jalankan `server.py` dulu, lalu:
+
 ```bash
-ai/.venv/bin/streamlit run dashboard.py      # Linux
-ai\.venv\Scripts\streamlit run dashboard.py   # Windows
+ai\.venv\Scripts\python -m streamlit run dashboard.py      # Windows
 ```
 
-Dashboard membaca data live dari `server.py` (`/dashboard.json`, `/mpu/history`), jadi `server.py` dan
-ESP32 utama harus sudah berjalan. Detail di
-[docs/HOW_TO_USE.md](docs/HOW_TO_USE.md#7a-dashboard-streamlit).
+Satu halaman untuk pengurus masjid:
+
+- **Infak terkumpul** (sorotan utama) beserta infak hari ini, dana yang sudah dialokasikan, dan sisa saldo.
+- **Status kotak** dari model MPU6050 (Aman / Kotak diguncang / diangkat / terguling) dengan bacaan sensor
+  langsung: kemiringan, getaran, putaran.
+- **Isi kotak amal** (sensor jarak VL53L0X).
+- **Pengaturan Alarm**: saklar On/Off (Off saat kotak dipindah atau dibersihkan) dan tombol **Hentikan alarm**.
+- **Cek infak yang belum terbaca** (panel lipat): foto yang nominalnya belum yakin terbaca model
+  (status `ragu`, tidak masuk total).
+  Pengurus melihat fotonya, mengisi nominal yang benar (0 = bukan uang), lalu **Simpan hasil cek**; nominal
+  itu ditambahkan ke total infak. Foto disimpan di `hasil/ragu/`.
+- **Pengeluaran & alokasi dana**: tabel yang bisa ditambah, diubah, dan dihapus (tanggal, peruntukan,
+  kategori, nominal), lalu **Simpan perubahan**. Kategori baru bisa ditambahkan lewat **Kelola kategori**.
+  Total pengeluaran tidak bisa melebihi infak terkumpul. Ringkasan di sebelahnya menampilkan total per
+  kategori beserta peruntukannya. Data disimpan di `hasil/pengeluaran.json` dan `hasil/kategori.json`.
+- **Riwayat**: grafik gerakan 10 menit terakhir atau infak 7 hari terakhir, plus daftar aktivitas terakhir.
+- Bagian lipat: detail 10 fitur sensor, foto deteksi uang terakhir, pengaturan dashboard
+  (interval refresh, alamat server).
+
+### Reset semua data
+
+Tidak ada tombol reset di dashboard. Untuk mengulang dari nol (total infak, riwayat infak, riwayat gerakan,
+log alarm, foto ragu, pengeluaran), hentikan `server.py` dulu (Ctrl+C), lalu:
+
+```bash
+ai\.venv\Scripts\python scripts/reset_data.py          # ketik "reset" untuk konfirmasi
+ai\.venv\Scripts\python scripts/reset_data.py --foto   # sekalian hapus foto di photos/
+```
+
+Dataset, model, dan kategori pengeluaran buatan sendiri tidak ikut terhapus.
+
+Data diambil lewat HTTP dari `server.py` (tanpa MQTT). Perintah pengurus dikirim ke `server.py` (`/admin/...`),
+lalu diteruskan ke ESP32 utama lewat balasan `POST /mpu/predict` (field `"buzzer"`).
+Foto masjid sendiri bisa dipakai sebagai banner: simpan sebagai `assets/masjid.jpg`.
 
 ## Panduan
 
