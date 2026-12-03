@@ -111,6 +111,7 @@ bool vlLive = false, mpuLive = false, featSerial = false, rawSerial = false;
 bool slotClosed = false;
 int fullnessPct = -1;
 unsigned long servoBusyUntil = 0;
+State state = IDLE;
 
 // ---------- IR (interrupt, so a fast coin is never missed) ----------
 volatile bool irHit = false;
@@ -287,16 +288,52 @@ void triggerCamera() {
 bool i2cPresent(uint8_t addr) { Wire.beginTransmission(addr); return Wire.endTransmission() == 0; }
 
 // ---------- VL53L0X ----------
-int readVaultMm() {
-  if (!hasTof) return -1;
-  int mm = tof.readRangeSingleMillimeters();
-  if (tof.timeoutOccurred() || mm >= 2000) return -1;
-  return mm;
+// The sensor runs in continuous mode (a new reading every VL_PERIOD_MS). vaultTick() only picks up a
+// reading when one is ready, so it never blocks the loop (MPU 50 Hz sampling stays smooth).
+const int VL_PERIOD_MS = 100;
+int lastMm = -1;                             // newest valid reading
+unsigned long lastMmAt = 0;
+
+void tofStart() {                            // call right after a successful tof.init()
+  tof.setTimeout(100);
+  tof.startContinuous(VL_PERIOD_MS);
 }
+
+int readVaultMm() {                          // newest reading, or -1 if none in the last second
+  if (!hasTof || lastMm < 0 || millis() - lastMmAt > 1000) return -1;
+  return lastMm;
+}
+
+// Median of the last 3 readings (0.3 s): kills one odd spike (a falling note) without adding lag.
+const int VAULT_N = 3;
+int vaultBuf[VAULT_N];
+int vaultCount = 0, vaultPos = 0;
+int vaultMedianMm(int mm) {
+  vaultBuf[vaultPos] = mm; vaultPos = (vaultPos + 1) % VAULT_N;
+  if (vaultCount < VAULT_N) vaultCount++;
+  int s[VAULT_N];
+  for (int i = 0; i < vaultCount; i++) s[i] = vaultBuf[i];
+  for (int i = 1; i < vaultCount; i++) { int v = s[i], j = i - 1; while (j >= 0 && s[j] > v) { s[j + 1] = s[j]; j--; } s[j + 1] = v; }
+  return s[vaultCount / 2];
+}
+int mmToPct(int mm) { return constrain(map(mm, VAULT_EMPTY_MM, VAULT_FULL_MM, 0, 100), 0, 100); }
+
+void vaultTick() {
+  static unsigned long lastPoll = 0;
+  if (!hasTof || millis() - lastPoll < 20) return;
+  lastPoll = millis();
+  if ((tof.readReg(VL53L0X::RESULT_INTERRUPT_STATUS) & 0x07) == 0) return;   // no new reading yet
+  int mm = tof.readRangeContinuousMillimeters();                           // ready: returns at once
+  if (tof.timeoutOccurred() || mm >= 2000) return;                         // 8190 = nothing in range
+  lastMm = mm; lastMmAt = millis();
+  int med = vaultMedianMm(mm);
+  if (state == IDLE) fullnessPct = mmToPct(med);   // while the tray tilts, falling money fools the sensor
+}
+
 void reportVault() {
   int mm = readVaultMm();
   if (mm < 0) { Serial.println("[VL53]   no reading"); return; }
-  fullnessPct = constrain(map(mm, VAULT_EMPTY_MM, VAULT_FULL_MM, 0, 100), 0, 100);
+  fullnessPct = mmToPct(mm);
   Serial.printf("[VL53]   %d mm -> vault %d%% full%s\n", mm, fullnessPct, fullnessPct >= 90 ? "  <- WARNING: empty the vault" : "");
 }
 
@@ -542,7 +579,6 @@ void startMpuHttpWorker() {
 }
 
 // ---------- Donation flow ----------
-State state = IDLE;
 unsigned long stateAt = 0, lastActivity = 0;
 void setState(State s) { state = s; stateAt = millis(); }
 
@@ -681,7 +717,15 @@ void selfCheck(bool atBoot) {
     hasTof = false;
     Serial.println("[VL53]   MISSING: nothing at I2C 0x29. Check SDA 21 / SCL 22 / VIN / GND");
   } else {
-    if (atBoot || !hasTof) { tof.setTimeout(100); hasTof = tof.init(); }
+    if (atBoot || !hasTof) {
+      tof.setTimeout(500);
+      hasTof = tof.init();
+      if (hasTof) {
+        tofStart();
+        int mm = tof.readRangeContinuousMillimeters();   // wait for the first reading (~0.1 s)
+        if (!tof.timeoutOccurred() && mm < 2000) { lastMm = mm; lastMmAt = millis(); }
+      }
+    }
     if (!hasTof) Serial.println("[VL53]   ERROR: found at 0x29 but init failed. Power it off and on");
     else reportVault();
   }
@@ -746,7 +790,8 @@ void vaultLive() {
   if (!vlLive || state != IDLE || millis() - last < 500) return;
   last = millis();
   int mm = readVaultMm();
-  Serial.printf("[VL53]   live: %s\n", mm < 0 ? "no reading" : (String(mm) + " mm").c_str());
+  if (mm < 0) Serial.println("[VL53]   live: no reading");
+  else Serial.printf("[VL53]   live: %d mm -> %d%% (dashboard shows %d%%)\n", mm, mmToPct(mm), fullnessPct);
 }
 
 void setup() {
@@ -788,6 +833,7 @@ void loop() {
   sampleMotion();
   motionWindow();
   vaultLive();
+  vaultTick();
   serverTick();
   lcdTick();
   buzzerTick();

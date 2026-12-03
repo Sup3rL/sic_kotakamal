@@ -181,3 +181,7 @@ ai\.venv\Scripts\python -m streamlit run dashboard.py
 #Kalau mau reset dashboard (Windows)
 ai\.venv\Scripts\python scripts/reset_data.py
 konfirmasi reset dengan ketik 'reset'
+
+# Kalau mau reset dashboard (Linux)
+ai/.venv/bin/python scripts/reset_data.py
+# konfirmasi reset dengan ketik 'reset'
