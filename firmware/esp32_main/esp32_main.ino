@@ -73,11 +73,11 @@ enum MpuAlarm { ALARM_NONE, ALARM_SHAKE, ALARM_LIFT, ALARM_TIP };
 
 // ---------- Pins ----------
 const int PIN_BUZZER     = 4;
-const int PIN_SLOT_SERVO = 17;
-const int PIN_IR         = 18;
-const int PIN_MOSFET     = 26;
-const int PIN_TRIGGER    = 27;
-const int PIN_SERVO      = 25;
+const int PIN_SLOT_SERVO = 13;
+const int PIN_IR         = 5;
+const int PIN_MOSFET     = 18;
+const int PIN_TRIGGER    = 16;
+const int PIN_SERVO      = 17;
 
 // The D4184 MOSFET module switches ON when its input is HIGH, so keep this false. Only if your LED is ON
 // when it should be OFF (and the other way round), change this to true.
@@ -98,7 +98,7 @@ const unsigned long SLOT_MOVE_MS   = 400;   // slot servo moves first, so both s
 const unsigned long TRIGGER_MS     = 200;   // trigger pulse length (the camera polls the pin)
 const unsigned long DUMP_HOLD_MS   = 1000;  // how long the tray stays tipped
 const unsigned long RETURN_MS      = 700;   // time for the tray to get back level before the LED goes off
-const int VAULT_EMPTY_MM = 147;             // calibrated: VL53L0X reading with an empty vault
+const int VAULT_EMPTY_MM = 120;             // calibrated: VL53L0X reading with an empty vault
 const int VAULT_FULL_MM  = 40;              // reading when the vault is full
 const float MPU_CONF_MIN = 0.65f;           // minimum AI confidence to trigger alarm
 const uint8_t MPU_CONFIRM_COUNT = 2;        // consecutive windows needed to confirm/clear alarm

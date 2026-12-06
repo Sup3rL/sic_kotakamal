@@ -580,7 +580,7 @@ def aksi(nama: str, **kw) -> bool:
 
 
 def tick() -> int:
-    return int(st.session_state.get("refresh", 2))
+    return int(st.session_state.get("refresh", 1))
 
 
 # ---------------------------------------------------------------- bagian halaman
@@ -1031,7 +1031,7 @@ def halaman_utama():
     with y.expander("Foto deteksi terakhir"):
         foto_terakhir()
     with z.expander("Pengaturan dashboard"):          # di luar fragment: perubahan memuat ulang seluruh halaman
-        st.select_slider("Perbarui tiap (detik)", options=[1, 2, 3, 5, 10], value=2, key="refresh")
+        st.select_slider("Perbarui tiap (detik)", options=[1, 2, 3, 5, 10], value=1, key="refresh")
         st.text_input("Alamat server.py", SERVER_DEFAULT, key="server",
                       help="Isi dengan alamat yang ditampilkan server.py saat dijalankan.")
         st.caption("Banner bisa memakai foto masjid sendiri: simpan sebagai assets/masjid.jpg lalu muat ulang halaman.")
