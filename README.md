@@ -12,6 +12,8 @@ MPU6050 → ESP32 utama (10 fitur/detik) → POST /mpu/predict → server.py (Ra
 server.py → /dashboard.json, /mpu/history → dashboard.py (Streamlit)
 ```
 
+Diagram: [docs/gambar/alur_sistem_ringkas.png](docs/gambar/alur_sistem_ringkas.png) (sumber SVG di folder yang sama).
+
 ## Struktur folder
 
 ```text

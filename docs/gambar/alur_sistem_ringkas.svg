@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1410" height="610" viewBox="0 0 1410 610" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Alur sistem Smart Kotak Amal</title>
+  <defs>
+    <marker id="hBlue" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M2 1.5 L10 6 L2 10.5" fill="none" stroke="#3ea8f2" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="hGray" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M2 1.5 L10 6 L2 10.5" fill="none" stroke="#6b6b6b" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="hLight" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M2 1.5 L10 6 L2 10.5" fill="none" stroke="#b3b3b3" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="hOrange" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M2 1.5 L10 6 L2 10.5" fill="none" stroke="#f5a03a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="hGreen" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M2 1.5 L10 6 L2 10.5" fill="none" stroke="#5fd16f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <rect width="1410" height="610" fill="#ffffff"/>
+
+  <!-- ===== Containers ===== -->
+  <rect x="380" y="30" width="460" height="180" rx="12" fill="#ffffff" stroke="#6b6b6b" stroke-width="3"/>
+  <text x="610" y="66" text-anchor="middle" font-size="18" font-weight="600" fill="#444">Laptop · server.py</text>
+
+  <rect x="380" y="300" width="460" height="260" rx="12" fill="#ffffff" stroke="#6b6b6b" stroke-width="3"/>
+  <text x="610" y="336" text-anchor="middle" font-size="18" font-weight="600" fill="#444">ESP32 utama</text>
+
+  <!-- ===== Connectors (drawn before boxes) ===== -->
+  <g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <!-- sensors -> Baca sensor (fan-in) -->
+    <g stroke="#3ea8f2">
+      <path d="M250 340 H295 Q315 340 315 360 V410 Q315 430 335 430 H397" marker-end="url(#hBlue)"/>
+      <path d="M250 430 H397" marker-end="url(#hBlue)"/>
+      <path d="M250 520 H295 Q315 520 315 500 V450 Q315 430 335 430 H397"/>
+      <!-- ESP32-CAM photo -> Model ML -->
+      <path d="M250 135 H397" marker-end="url(#hBlue)"/>
+    </g>
+
+    <!-- ESP32 <-> server.py (HTTP) and trigger -->
+    <g stroke="#6b6b6b">
+      <path d="M495 390 V183" marker-end="url(#hGray)"/>
+      <path d="M725 175 V382" marker-end="url(#hGray)"/>
+      <path d="M435 390 V268 Q435 255 422 255 H158 Q145 255 145 242 V175" marker-end="url(#hGray)"/>
+      <!-- server.py -> HTTP JSON -->
+      <path d="M815 135 H912" marker-end="url(#hGray)"/>
+      <!-- Kendali aktuator -> actuators (fan-out) -->
+      <path d="M815 430 H845 Q860 430 860 415 V325 Q860 310 875 310 H912" marker-end="url(#hGray)"/>
+      <path d="M845 430 Q860 430 860 415 V405 Q860 390 875 390 H912" marker-end="url(#hGray)"/>
+      <path d="M845 430 Q860 430 860 445 V455 Q860 470 875 470 H912" marker-end="url(#hGray)"/>
+      <path d="M845 430 Q860 430 860 445 V535 Q860 550 875 550 H912" marker-end="url(#hGray)"/>
+    </g>
+
+    <!-- inner flows -->
+    <g stroke="#b3b3b3" stroke-width="2.6">
+      <path d="M585 135 H627" marker-end="url(#hLight)"/>
+      <path d="M585 430 H627" marker-end="url(#hLight)"/>
+    </g>
+
+    <path d="M1100 135 H1162" stroke="#f5a03a" marker-end="url(#hOrange)"/>
+    <path d="M1100 550 H1162" stroke="#5fd16f" marker-end="url(#hGreen)"/>
+  </g>
+
+  <!-- connector labels -->
+  <g font-size="12.5" fill="#6b6b6b">
+    <text x="323" y="125" text-anchor="middle">foto uang</text>
+    <text x="323" y="155" text-anchor="middle">(HTTP POST)</text>
+    <text x="290" y="246" text-anchor="middle">trigger kamera</text>
+    <text x="507" y="250">data sensor</text>
+    <text x="507" y="267">(HTTP POST)</text>
+    <text x="737" y="250">hasil prediksi</text>
+    <text x="737" y="267">(respons HTTP)</text>
+  </g>
+
+  <!-- ===== Input sensors (blue) ===== -->
+  <g stroke="#3ea8f2" stroke-width="3" fill="#ffffff">
+    <rect x="40" y="103" width="210" height="64" rx="7"/>
+    <rect x="40" y="308" width="210" height="64" rx="7"/>
+    <rect x="40" y="398" width="210" height="64" rx="7"/>
+    <rect x="40" y="488" width="210" height="64" rx="7"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="145" y="131" font-size="16" font-weight="500" fill="#333">ESP32-CAM</text>
+    <text x="145" y="152" font-size="12.5" fill="#6b7280">kamera di atas nampan</text>
+    <text x="145" y="336" font-size="16" font-weight="500" fill="#333">Sensor IR FC-51</text>
+    <text x="145" y="357" font-size="12.5" fill="#6b7280">uang masuk</text>
+    <text x="145" y="426" font-size="16" font-weight="500" fill="#333">MPU6050</text>
+    <text x="145" y="447" font-size="12.5" fill="#6b7280">gerakan kotak</text>
+    <text x="145" y="516" font-size="16" font-weight="500" fill="#333">VL53L0X</text>
+    <text x="145" y="537" font-size="12.5" fill="#6b7280">isi brankas</text>
+  </g>
+
+  <!-- ===== Inner process boxes (light gray) ===== -->
+  <g stroke="#b3b3b3" stroke-width="2.6" fill="#ffffff">
+    <rect x="405" y="95" width="180" height="80" rx="6"/>
+    <rect x="635" y="95" width="180" height="80" rx="6"/>
+    <rect x="405" y="390" width="180" height="80" rx="6"/>
+    <rect x="635" y="390" width="180" height="80" rx="6"/>
+  </g>
+  <g text-anchor="middle" fill="#555">
+    <text x="495" y="121" font-size="15" font-weight="500">Model ML</text>
+    <text x="495" y="142" font-size="12">YOLO26n (uang)</text>
+    <text x="495" y="159" font-size="12">Random Forest (gerakan)</text>
+    <text x="725" y="121" font-size="15" font-weight="500">Prediksi</text>
+    <text x="725" y="142" font-size="12">nominal uang</text>
+    <text x="725" y="159" font-size="12">status kotak</text>
+    <text x="495" y="416" font-size="15" font-weight="500">Baca sensor</text>
+    <text x="495" y="437" font-size="12">10 fitur MPU/detik</text>
+    <text x="495" y="454" font-size="12">+ isi brankas (%)</text>
+    <text x="725" y="416" font-size="15" font-weight="500">Kendali aktuator</text>
+    <text x="725" y="437" font-size="12">alarm bila 2× bahaya</text>
+    <text x="725" y="454" font-size="12">(confidence ≥ 0,65)</text>
+  </g>
+
+  <!-- ===== Dashboard path (orange) ===== -->
+  <g stroke="#f5a03a" stroke-width="3" fill="#ffffff">
+    <rect x="920" y="103" width="180" height="64" rx="7"/>
+    <rect x="1170" y="100" width="200" height="70" rx="7"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="1010" y="131" font-size="16" font-weight="500" fill="#333">HTTP (JSON)</text>
+    <text x="1010" y="152" font-size="12.5" fill="#6b7280">Wi-Fi lokal</text>
+    <text x="1270" y="130" font-size="16" font-weight="500" fill="#333">Streamlit</text>
+    <text x="1270" y="152" font-size="16" font-weight="500" fill="#333">(Dashboard)</text>
+  </g>
+
+  <!-- ===== Actuators (green) ===== -->
+  <g stroke="#5fd16f" stroke-width="3" fill="#ffffff">
+    <rect x="920" y="282" width="180" height="56" rx="7"/>
+    <rect x="920" y="362" width="180" height="56" rx="7"/>
+    <rect x="920" y="442" width="180" height="56" rx="7"/>
+    <rect x="920" y="522" width="180" height="56" rx="7"/>
+    <rect x="1170" y="522" width="200" height="56" rx="7"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="1010" y="306" font-size="16" font-weight="500" fill="#333">LCD 16x2</text>
+    <text x="1010" y="325" font-size="12.5" fill="#6b7280">nominal · peringatan</text>
+    <text x="1010" y="386" font-size="16" font-weight="500" fill="#333">Buzzer</text>
+    <text x="1010" y="405" font-size="12.5" fill="#6b7280">alarm gerakan</text>
+    <text x="1010" y="466" font-size="16" font-weight="500" fill="#333">LED ruang baca</text>
+    <text x="1010" y="485" font-size="12.5" fill="#6b7280">terangi nampan</text>
+    <text x="1010" y="546" font-size="16" font-weight="500" fill="#333">Servo (2×)</text>
+    <text x="1010" y="565" font-size="12.5" fill="#6b7280">nampan · penutup celah</text>
+    <text x="1270" y="546" font-size="16" font-weight="500" fill="#333">Nampan miring</text>
+    <text x="1270" y="565" font-size="12.5" fill="#6b7280">uang turun ke brankas</text>
+  </g>
+</svg>
