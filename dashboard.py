@@ -1034,7 +1034,7 @@ def halaman_utama():
         st.select_slider("Perbarui tiap (detik)", options=[1, 2, 3, 5, 10], value=1, key="refresh")
         st.text_input("Alamat server.py", SERVER_DEFAULT, key="server",
                       help="Isi dengan alamat yang ditampilkan server.py saat dijalankan.")
-        st.caption("Banner bisa memakai foto masjid sendiri: simpan sebagai assets/masjid.jpg lalu muat ulang halaman.")
+        #st.caption("Banner bisa memakai foto masjid sendiri: simpan sebagai assets/masjid.jpg lalu muat ulang halaman.")
 
 
 halaman_utama()
