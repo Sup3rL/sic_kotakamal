@@ -25,12 +25,12 @@
  *   LiquidCrystal I2C (by Frank de Brabander). Wire, WiFi, HTTPClient are built in.
  *
  * Wiring:
- *   IR FC-51 OUT          -> GPIO 18   (VCC 3V3, GND)
+ *   IR FC-51 OUT          -> GPIO 5    (VCC 3V3, GND)
  *   Buzzer                -> GPIO 4    (VCC, GND)
- *   Slot-cover servo      -> GPIO 17   (5V 3A rail, closes slot while tray lifts)
- *   MOSFET D4184 PWM/TRIG -> GPIO 26   (shared GND; LED power in on VIN+/VIN-, LED strip on OUT+/OUT-)
- *   Trigger to ESP32-CAM  -> GPIO 27 -> IO13 on the camera (plus a shared GND)
- *   Servo MG996R signal   -> GPIO 25   (servo power from the 5V 3A rail, NOT from the ESP32)
+ *   Slot-cover servo      -> GPIO 13   (5V 3A rail, closes slot while tray lifts)
+ *   MOSFET D4184 PWM/TRIG -> GPIO 18   (shared GND; LED power in on VIN+/VIN-, LED strip on OUT+/OUT-)
+ *   Trigger to ESP32-CAM  -> GPIO 16 -> IO13 on the camera (plus a shared GND)
+ *   Servo MG996R signal   -> GPIO 17   (servo power from the 5V 3A rail, NOT from the ESP32)
  *   MPU6050 + VL53L0X     -> SDA 21 / SCL 22 (3V3, GND)
  *   LCD 16x2 + I2C backpack (PCF8574) -> same SDA 21 / SCL 22, VCC 5V, GND
  *                           (address 0x27 or 0x3F is found automatically; turn the blue
@@ -130,7 +130,7 @@ void setMosfet(bool on) {
   Serial.printf("[MOSFET] LED %s\n", on ? "ON" : "OFF");
 }
 
-// ---------- Slot-cover servo (GPIO 17) ----------
+// ---------- Slot-cover servo (PIN_SLOT_SERVO) ----------
 void setSlotClosed(bool close) {
   slotClosed = close;
   int angle = close ? SLOT_CLOSE : SLOT_OPEN;
@@ -138,7 +138,7 @@ void setSlotClosed(bool close) {
   Serial.printf("[SLOT]   %s (%d deg)\n", close ? "CLOSED" : "OPEN", angle);
 }
 
-// ---------- Buzzer & MPU AI alarm (GPIO 4) ----------
+// ---------- Buzzer & MPU AI alarm (PIN_BUZZER) ----------
 portMUX_TYPE mpuMux = portMUX_INITIALIZER_UNLOCKED;
 volatile MpuAlarm activeAlarm = ALARM_NONE;
 volatile unsigned long lastMpuResponseMs = 0;
@@ -280,8 +280,8 @@ void buzzerTick() {
 // ---------- Camera trigger (one-way wire: the ESP32 cannot see whether the photo worked) ----------
 void triggerCamera() {
   digitalWrite(PIN_TRIGGER, HIGH); delay(TRIGGER_MS); digitalWrite(PIN_TRIGGER, LOW);
-  Serial.println("[CAMERA] trigger sent on GPIO 27 -> the camera takes a photo now "
-                 "(check the server.py window on the laptop)");
+  Serial.printf("[CAMERA] trigger sent on GPIO %d -> the camera takes a photo now "
+                "(check the server.py window on the laptop)\n", PIN_TRIGGER);
 }
 
 // ---------- I2C helpers ----------
@@ -357,7 +357,7 @@ bool mpuRead(float& ax, float& ay, float& az, float& gx, float& gy, float& gz) {
   return true;
 }
 
-// 50 Hz samples summarised into one row per second (same 10 features as server/config.py)
+// 50 Hz samples summarised into one row per second (same 10 features as FEATURES in ai/mpu6050/train.py)
 struct Window {
   int n = 0;
   float sum[3] = {0, 0, 0}, sq[3] = {0, 0, 0};

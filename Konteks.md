@@ -1,7 +1,7 @@
 # Konteks.md — Smart Kotak Amal (Team BesokKamis)
 
 Ringkasan lengkap proyek untuk melanjutkan pekerjaan di Claude CLI. Baca file ini dulu, lalu `CLAUDE.md` (aturan kerja
-repo) dan folder `docs/`. Diperbarui 2 Desember 2026 sesuai isi kode di repo.
+repo) dan folder `docs/`. Diperbarui 7 Desember 2026 sesuai isi kode di repo.
 
 ---
 
@@ -53,11 +53,11 @@ repo) dan folder `docs/`. Diperbarui 2 Desember 2026 sesuai isi kode di repo.
 | Koin | Koin di nampan ikut difoto dan dibaca model (`c100`–`c1000`). Pemilah koin mekanis (Opsi A + corong C1, IR per saluran) masih rancangan dan **belum ada di firmware** |
 | Model keamanan | **Random Forest 4 kelas** (`Normal`, `Diguncang`, `Diangkat`, `Terguling`) dari 10 fitur MPU6050 per detik (window 50 sampel @50 Hz). MPU6050 dan buzzer sudah terpasang |
 | Respons aktuator | Kelas bahaya dengan confidence ≥ 0,65 dua kali berturut-turut → buzzer GPIO 4 (pola per kelas) + LCD `PERINGATAN! / Kotak <Kelas>`. Mati setelah 2× `Normal` atau server diam > 10 detik. Fitur dilewati saat servo bergerak |
-| Kepenuhan | VL53L0X di langit-langit brankas; ≥ 90% → LCD `KOTAK PENUH / Hubungi pengurus` |
+| Kepenuhan | VL53L0X di langit-langit brankas (kalibrasi: kosong 180 mm, penuh 40 mm); ≥ 90% → LCD `KOTAK PENUH / Hubungi pengurus` |
 | Komunikasi | HTTP melalui Wi-Fi lokal: ESP32-CAM `POST /capture?cam=top`, ESP32 utama `POST /mpu/predict` dan `GET /lcd`; dashboard `GET /dashboard.json`, `GET /mpu/history`. MQTT tidak dipakai |
 | Server & inference | `server.py` (Python `http.server`, port 8000) di **laptop** menjalankan kedua model; bukan FastAPI, bukan di ESP32 |
 | Penyimpanan | File di `hasil/` (tidak di-commit): `log.txt` (deteksi uang), `mpu_log.txt`, `latest.json`, `total.json`, foto berkotak; foto asli di `photos/`. Belum ada SQLite dan belum ada antrean offline di ESP32 |
-| Dashboard | Streamlit `dashboard.py`: mode Live (dari `server.py`) dan Simulasi (memutar ulang `data_bersih/`), tab evaluasi model. Tidak memakai LLM (bagian I guideline opsional, tidak diambil) |
+| Dashboard | Streamlit `dashboard.py`: satu halaman untuk pengurus, data live dari `server.py` (refresh 1 detik): infak, status kotak, isi brankas, alarm, cek foto ragu, pengeluaran, riwayat. Mode Simulasi dan tab evaluasi model sudah dihapus (commit `8c1c08f`). Tidak memakai LLM (bagian I guideline opsional, tidak diambil) |
 | Kredensial | Wi-Fi dan alamat server di `firmware/*/secrets.h` (diabaikan git; template `secrets.example.h`). Password lama masih ada di riwayat git repo publik, jadi password hotspot sebaiknya diganti |
 
 ### Sudah dikonfirmasi tim (tidak perlu diubah)
@@ -70,12 +70,12 @@ repo) dan folder `docs/`. Diperbarui 2 Desember 2026 sesuai isi kode di repo.
 
 | Komponen | Pin / catatan |
 |---|---|
-| IR FC-51 (uang masuk) | GPIO 18, interrupt `FALLING` |
+| IR FC-51 (uang masuk) | GPIO 5, interrupt `FALLING` |
 | Buzzer | GPIO 4 |
-| Servo nampan MG996R | GPIO 25 (daya dari rel 5V 3A, bukan dari ESP32) |
-| Servo penutup celah | GPIO 17 |
-| MOSFET D4184 → LED ruang baca | GPIO 26 |
-| Trigger ke ESP32-CAM | GPIO 27 → IO13 CAM (GND disatukan) |
+| Servo nampan MG996R | GPIO 17 (daya dari rel 5V 3A, bukan dari ESP32) |
+| Servo penutup celah | GPIO 13 |
+| MOSFET D4184 → LED ruang baca | GPIO 18 |
+| Trigger ke ESP32-CAM | GPIO 16 → IO13 CAM (GND disatukan) |
 | MPU6050 (0x68), VL53L0X (0x29), LCD 16x2 I2C (0x27/0x3F) | Satu bus: SDA 21, SCL 22 |
 | ESP32-CAM | AI-Thinker, JPEG VGA 640×480, `CAM_NAME = "top"`; setelan kamera (brightness, exposure, flip, dll.) diubah lewat Serial dan disimpan di flash |
 | Daya | Adaptor 5V 3A |
@@ -98,9 +98,9 @@ data_bersih/                     # fitur dan sampel 50 Hz setelah cleaning + rin
 docs/                            # HOW_TO_USE, alur workflow, laporan, skema rangkaian, naskah video, guideline SIC
 firmware/esp32_main/esp32_main.ino  # ESP32 utama (+ secrets.example.h)
 firmware/esp32_cam/esp32_cam.ino    # ESP32-CAM: foto saat trigger, HTTP POST ke server (+ secrets.example.h)
-scripts/                         # record, clean_data, uji_skenario, hapus_sesi, hapus_kolom_orang
+scripts/                         # record, clean_data, uji_skenario, reset_data, hapus_sesi, hapus_kolom_orang
 server.py                        # server HTTP: deteksi uang + klasifikasi MPU + endpoint dashboard
-dashboard.py                     # dashboard Streamlit (live dari server.py / simulasi)
+dashboard.py                     # dashboard Streamlit (live dari server.py)
 photos/                          # foto hasil capture
 ```
 
@@ -121,7 +121,7 @@ membaca respons prediksi, lalu mengendalikan buzzer dan LCD.
 - [x] Hasil evaluasi data bersih: accuracy 89,8%, macro F1 90,0%; confusion matrix tersimpan di ai/mpu6050/models/mpu6050_rf_evaluation.json
 - [x] Inferensi MPU lewat HTTP/Wi-Fi sudah berjalan di perangkat (`hasil/mpu_log.txt` berisi ±10 ribu prediksi live sejak 30 Nov)
 - [x] Hasil prediksi dikirim balik ke ESP32: buzzer dan LCD bereaksi
-- [x] Dashboard Streamlit (`dashboard.py`): sensor real-time, prediksi, grafik historis, simulation mode, evaluasi model (tanpa LLM)
+- [x] Dashboard Streamlit (`dashboard.py`): sensor real-time, prediksi, grafik historis, infak, pengeluaran, kontrol alarm (tanpa LLM, tanpa mode simulasi)
 - [x] Kredensial Wi-Fi dipindah ke `secrets.h` (git-ignored)
 - [x] Skema rangkaian (`docs/Skema_Rangkaian.*`), draf laporan .docx, naskah video, script uji skenario
 - [ ] Jalankan `scripts/uji_skenario.py` di perangkat, isi tabel pengujian (bagian H) + foto/video bukti

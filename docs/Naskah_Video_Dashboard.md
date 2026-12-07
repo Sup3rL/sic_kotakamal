@@ -18,7 +18,7 @@ kata per kata.
 
 | Waktu | Bagian | Layar | Aksi | Narasi |
 |---|---|---|---|---|
-| 0:00–0:20 | Pembuka | Dashboard dari atas, utuh | Diam, biarkan halaman tampil | "Ini dashboard Smart Kotak Amal. Dashboard ini dibuat untuk pengurus masjid: semua informasi ada di satu halaman, bisa dibuka dari laptop atau HP selama satu jaringan Wi-Fi dengan server. Datanya diperbarui otomatis setiap dua detik lewat HTTP dari server, tanpa MQTT." |
+| 0:00–0:20 | Pembuka | Dashboard dari atas, utuh | Diam, biarkan halaman tampil | "Ini dashboard Smart Kotak Amal. Dashboard ini dibuat untuk pengurus masjid: semua informasi ada di satu halaman, bisa dibuka dari laptop atau HP selama satu jaringan Wi-Fi dengan server. Datanya diperbarui otomatis setiap detik lewat HTTP dari server, tanpa MQTT." |
 | 0:20–0:50 | Banner infak | Banner hijau bergambar masjid | Arahkan kursor ke angka total, lalu ke baris "Hari ini" | "Yang paling atas adalah total infak terkumpul. Di bawahnya ada infak hari ini dan berapa kali orang berinfak. Kalau sebagian dana sudah dialokasikan, di sini juga tertulis sisa saldonya. Semua nominal ini berasal dari kamera di dalam kotak: setiap uang masuk difoto, lalu model YOLO membaca nominalnya." |
 | 0:50–1:15 | Demo infak masuk | Split screen: kotak + banner | Masukkan satu lembar uang, tunggu angka bertambah | "Kita coba masukkan Rp10.000. Sensor IR mendeteksi uang, kamera memotret, server membaca nominalnya, dan beberapa detik kemudian total di dashboard bertambah. Infak ini juga muncul di daftar Aktivitas terakhir di bagian bawah." |
 | 1:15–1:55 | Kartu Status kotak | Kartu "Status kotak" | Guncang kotak ±5 detik, lalu letakkan lagi | "Kartu ini menampilkan hasil model Random Forest yang membaca sensor MPU6050. Saat kotak diam statusnya Aman. Di bawahnya ada bacaan sensor: kemiringan, getaran, putaran, dan kapan data terakhir diterima. Sekarang saya guncang kotaknya. Status berubah merah menjadi Kotak diguncang, lengkap dengan pola buzzer dan tingkat keyakinan model. Alarm baru menyala kalau model yakin minimal 65% selama dua detik berturut-turut, jadi ketukan biasa tidak membuat alarm palsu. Setelah kotak diletakkan, status kembali Aman." |
@@ -33,6 +33,6 @@ kata per kata.
 ## Tips
 
 - Rekam segmen 1:15–2:40 (status, isi, alarm) dalam satu take tanpa potongan supaya perubahan real-time terlihat jujur.
-- Setelah mengguncang kotak, tunggu 2–3 detik sebelum menunjuk kartu status karena dashboard diperbarui tiap dua detik.
+- Setelah mengguncang kotak, tunggu 2–3 detik sebelum menunjuk kartu status karena dashboard diperbarui tiap detik.
 - Kalau ingin menunjukkan kondisi lain, lakukan juga **angkat** (beep berulang) dan **gulingkan** (bunyi terus) di segmen status, lalu tambah ±20 detik ke durasi.
 - Pastikan angka di narasi (65%, dua detik, VL53L0X) sama dengan laporan. Kalau konfigurasi firmware berubah, sesuaikan narasinya.

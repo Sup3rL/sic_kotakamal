@@ -1,9 +1,8 @@
 /*
  * Kotak Amal Cerdas - ESP32-CAM (AI-Thinker) capture node
  *
- * The box has TWO of these: "top" (straight down at the landing tray) and "side"
- * (at about 45 degrees). Flash this same sketch on both, only CAM_NAME changes.
- * A folded note or a coin that is hard to read from one angle is often clear from the other.
+ * The box uses ONE camera: "top" (straight down at the landing tray). server.py only counts
+ * CAM_NAME "top"; a second camera ("side", about 45 degrees) would need its own CAM_NAME.
  *
  * Job: when the main ESP32 pulls the shared TRIGGER line HIGH, take one JPEG of the
  * landing tray and POST it to the AI server: POST /capture?cam=<CAM_NAME>
@@ -52,13 +51,13 @@ CamSetting cfg[N_SETTINGS] = {   // same order as the enum above
   {"flip",        0,  0,    1, "upside down"},
   {"mirror",      0,  0,    1, "left-right"},
   {"flash",       0,  0,    1, "on-board flash LED during the photo (causes glare)"},
-  {"delay",     150,  0,  500, "ms before the photo (the tray tilts 1 s after the trigger)"},
+  {"delay",     150,  0,  500, "ms before the photo (the slot closes ~1.2 s after the trigger)"},
 };
 int cfgDefault[N_SETTINGS];
 Preferences prefs;
 
 // ---------- Pins ----------
-const int PIN_TRIGGER = 13;   // from main ESP32 GPIO 27 (plus a shared GND)
+const int PIN_TRIGGER = 13;   // from main ESP32 GPIO 16 (plus a shared GND)
 const int PIN_LIGHT   = 4;    // on-board flash LED; or a MOSFET for the LED strip
 
 // AI-Thinker camera pins

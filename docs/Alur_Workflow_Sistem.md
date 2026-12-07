@@ -32,13 +32,13 @@ flowchart TD
     end
 
     subgraph LIVE_DONASI["2A. Alur Donasi (ESP32 Utama + CAM + Server)"]
-        D1["IR FC-51 GPIO 18 deteksi uang"] --> D2["MOSFET LED GPIO 26 ON + tunggu tenang"]
-        D2 --> D3["ESP32 Utama pulse GPIO 27 -> CAM GPIO 13"]
+        D1["IR FC-51 GPIO 5 deteksi uang"] --> D2["MOSFET LED GPIO 18 ON + tunggu tenang"]
+        D2 --> D3["ESP32 Utama pulse GPIO 16 -> CAM GPIO 13"]
         D3 --> D4["esp32_cam.ino ambil JPEG -> POST /capture?cam=top"]
         D4 --> D5["server.py -> MoneyDetector (uang_kertas_kotak_v2.onnx)"]
         D5 --> D6["Simpan foto, hasil/, & update total.json"]
-        D3 -->|"Setelah CAPTURE_MS 1 s"| D7["Servo Lubang GPIO 17 TUTUP"]
-        D7 --> D8["Servo Nampan GPIO 25 NAIK (uang jatuh ke brankas)"]
+        D3 -->|"Setelah CAPTURE_MS 1 s"| D7["Servo Lubang GPIO 13 TUTUP"]
+        D7 --> D8["Servo Nampan GPIO 17 NAIK (uang jatuh ke brankas)"]
         D8 --> D9["Nampan TURUN rata -> Servo Lubang BUKA + LED OFF + VL53L0X cek brankas"]
         D9 --> D10["ESP32 Utama GET /lcd -> LCD 16x2 tampilkan nominal & total"]
     end
@@ -83,8 +83,8 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
    - Memuat model gerakan (`ai/mpu6050/models/mpu6050_rf.joblib`) via `load_mpu_bundle()`.
    - Membuka server HTTP multithread (`ThreadingHTTPServer`) di port **`8000`**.
 2. **ESP32 Utama ([firmware/esp32_main/esp32_main.ino](../firmware/esp32_main/esp32_main.ino)):**
-   - Mematikan MOSFET LED (`GPIO 26`) dan Buzzer (`GPIO 4`) sebelum pin diset output.
-   - Mengarahkan servo nampan (`GPIO 25`) ke `TRAY_FLAT` (`180°`) dan servo penutup lubang (`GPIO 17`) ke `SLOT_OPEN` (`23°`).
+   - Mematikan MOSFET LED (`GPIO 18`) dan Buzzer (`GPIO 4`) sebelum pin diset output.
+   - Mengarahkan servo nampan (`GPIO 17`) ke `TRAY_FLAT` (`180°`) dan servo penutup lubang (`GPIO 13`) ke `SLOT_OPEN` (`23°`).
    - Memindai I2C (`SDA 21 / SCL 22`): MPU6050 (`0x68`), VL53L0X (`0x29`), dan LCD 16x2 (`0x27`/`0x3F`).
    - Menghubungkan Wi-Fi (`WIFI_SSID`) di latar belakang dan menjalankan task FreeRTOS `mpuHttpWorker` (stack 8192 byte, antrean 2 item).
 3. **ESP32-CAM ([firmware/esp32_cam/esp32_cam.ino](../firmware/esp32_cam/esp32_cam.ino)):**
@@ -98,12 +98,12 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
 
 | Langkah | Aktor / File | Aksi |
 |---|---|---|
-| 1. Deteksi masuk | `esp32_main.ino` (`PIN_IR = 18`) | Interrupt `FALLING` memicu `IDLE → COLLECTING`. MOSFET LED (`GPIO 26`) **ON** menerangi ruang baca, LCD tampilkan `Uang terdeteksi / Mohon tunggu...`. |
+| 1. Deteksi masuk | `esp32_main.ino` (`PIN_IR = 5`) | Interrupt `FALLING` memicu `IDLE → COLLECTING`. MOSFET LED (`GPIO 18`) **ON** menerangi ruang baca, LCD tampilkan `Uang terdeteksi / Mohon tunggu...`. |
 | 2. Tunggu stabil | `esp32_main.ino` | Reset timer setiap ada lewat IR baru. Lanjut jika sunyi `1900 ms` (`QUIET_MS + SETTLE_MS`) atau mencapai batas `8000 ms`. |
-| 3. Trigger foto | `esp32_main.ino` → `esp32_cam.ino` | `esp32_main.ino` kirim pulsa `HIGH` 200 ms (`TRIGGER_MS`) di `GPIO 27` (`CAPTURING`), LCD tampilkan `Menghitung... / Mohon tunggu`. |
+| 3. Trigger foto | `esp32_main.ino` → `esp32_cam.ino` | `esp32_main.ino` kirim pulsa `HIGH` 200 ms (`TRIGGER_MS`) di `GPIO 16` (`CAPTURING`), LCD tampilkan `Menghitung... / Mohon tunggu`. |
 | 4. Capture & kirim | `esp32_cam.ino` → `server.py` | `GPIO 13` rising edge → tunggu `delay` exposure (default `150 ms`, bisa diubah lewat Serial) → buang 1 frame lama → ambil frame baru → **`POST /capture?cam=top`** (JPEG). |
 | 5. Inferensi uang | `server.py` + `ai/money/predict.py` | Simpan foto asli (`photos/top/`), jalankan `MoneyDetector.predict()`, simpan foto beranotasi (`hasil/top/`), catat `hasil/log.txt` & `hasil/latest.json`. Jika `cam == "top"`, naikkan `seq` dan (bila `status == "ok"`) tambahkan `total` ke `terkumpul` di `hasil/total.json`. |
-| 6. Tutup lubang & buang | `esp32_main.ino` | Setelah `CAPTURE_MS` (`1000 ms`), servo lubang (`GPIO 17`) **menutup** (`SLOT_CLOSE = 0°`), lalu servo nampan (`GPIO 25`) **naik/miring** ke `TRAY_DUMP` (`90°`) selama `1000 ms` (`DUMPING`) agar uang turun ke brankas. `servoBusyUntil` diaktifkan agar getaran servo tidak diprediksi sebagai gangguan. |
+| 6. Tutup lubang & buang | `esp32_main.ino` | Setelah `CAPTURE_MS` (`1000 ms`), servo lubang (`GPIO 13`) **menutup** (`SLOT_CLOSE = 0°`), lalu servo nampan (`GPIO 17`) **naik/miring** ke `TRAY_DUMP` (`90°`) selama `1000 ms` (`DUMPING`) agar uang turun ke brankas. `servoBusyUntil` diaktifkan agar getaran servo tidak diprediksi sebagai gangguan. |
 | 7. Kembali & buka lubang | `esp32_main.ino` | Nampan kembali rata ke `TRAY_FLAT` (`180°`) selama `700 ms` (`RETURNING`), lalu servo lubang **terbuka kembali** (`SLOT_OPEN = 23°`), perpanjang `servoBusyUntil` `800 ms`, matikan MOSFET LED, dan ukur jarak brankas lewat VL53L0X. |
 | 8. Tampil ke LCD | `esp32_main.ino` → `server.py` | Saat kembali `IDLE`, `serverTick()` polling **`GET /lcd`** tiap `700 ms` sampai `seq` berubah (timeout `15 s`). LCD tampilkan `Terima kasih! / Rp...` jika `ok`, atau `Terima kasih! / Semoga berkah` jika `ragu`/`kosong`/offline. |
 
@@ -144,10 +144,10 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
 | Komponen | Board | Pin | Catatan |
 |---|---|---|---|
 | Buzzer alarm | ESP32 Utama | `GPIO 4` | Output digital (`BUZZER_ACTIVE_LOW = false`) |
-| Servo penutup lubang | ESP32 Utama | `GPIO 17` | PWM 50 Hz (`SLOT_OPEN = 23`, `SLOT_CLOSE = 0`), catu daya 5V 3A |
-| Sensor IR FC-51 | ESP32 Utama | `GPIO 18` | `INPUT_PULLUP`, interrupt `FALLING` |
+| Sensor IR FC-51 | ESP32 Utama | `GPIO 5` | `INPUT_PULLUP`, interrupt `FALLING` |
+| Servo penutup lubang | ESP32 Utama | `GPIO 13` | PWM 50 Hz (`SLOT_OPEN = 23`, `SLOT_CLOSE = 0`), catu daya 5V 3A |
 | MPU6050 (`0x68`), VL53L0X (`0x29`), LCD 16x2 (`0x27`/`0x3F`) | ESP32 Utama | `SDA 21 / SCL 22` | Satu bus I2C |
-| Servo nampan MG996R | ESP32 Utama | `GPIO 25` | PWM 50 Hz (`TRAY_FLAT = 180`, `TRAY_DUMP = 90`), catu daya 5V 3A |
-| MOSFET LED ruang baca | ESP32 Utama | `GPIO 26` | `MOSFET_ACTIVE_LOW = false` |
-| Trigger ke kamera | ESP32 Utama → CAM | `GPIO 27 → GPIO 13` | Wajib common GND |
+| Trigger ke kamera | ESP32 Utama → CAM | `GPIO 16 → GPIO 13` | Wajib common GND |
+| Servo nampan MG996R | ESP32 Utama | `GPIO 17` | PWM 50 Hz (`TRAY_FLAT = 180`, `TRAY_DUMP = 90`), catu daya 5V 3A |
+| MOSFET LED ruang baca | ESP32 Utama | `GPIO 18` | `MOSFET_ACTIVE_LOW = false` |
 | Kamera OV3660/OV2640 | ESP32-CAM | AI-Thinker pins | `FRAMESIZE_VGA`, `CAM_NAME = "top"` |

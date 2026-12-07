@@ -162,16 +162,26 @@ ai\.venv\Scripts\streamlit run dashboard.py     # Windows
 Browser terbuka di `http://localhost:8501`. Jika venv dibuat sebelum Streamlit masuk requirements,
 jalankan ulang `pip install -r ai/requirements.txt`.
 
-Dashboard membaca `GET /dashboard.json` dan `GET /mpu/history` dari server (alamat bisa diubah di
-sidebar, default `http://localhost:8000`). Data sensor hanya muncul jika ESP32 utama menyala dan
-mengirim fitur ke `POST /mpu/predict`. Komunikasi memakai HTTP, jadi dashboard berjalan tanpa MQTT.
+Dashboard membaca `GET /dashboard.json`, `GET /mpu/history`, `GET /donasi/history`, `GET /admin/state`,
+dan `GET /ragu` dari server, diperbarui tiap 1 detik. Alamat server dan interval refresh diubah di panel
+lipat **Pengaturan dashboard** (default `http://127.0.0.1:8000`). Data sensor hanya muncul jika ESP32 utama
+menyala dan mengirim fitur ke `POST /mpu/predict`. Komunikasi memakai HTTP, jadi dashboard berjalan tanpa MQTT.
 
-Isi tab:
-| Tab | Isi |
+Dashboard berupa **satu halaman** untuk pengurus (tidak ada tab dan tidak ada mode simulasi):
+
+| Bagian | Isi |
 |---|---|
-| Monitoring Keamanan | 10 fitur sensor terbaru, prediksi + confidence, status alarm/pola buzzer (logika sama dengan firmware), grafik percepatan, gyro, timeline prediksi, distribusi kelas, tabel riwayat |
-| Donasi | Total terkumpul, grafik donasi kumulatif dan status deteksi dari `hasil/log.txt`, foto deteksi terakhir |
-| Model & Dataset | Accuracy, precision, recall, F1, confusion matrix, metrik per kelas dan per fold, kepentingan fitur, jumlah dan contoh dataset |
+| Banner infak | Total infak terkumpul, infak hari ini, dana teralokasi, sisa saldo |
+| Status kotak | Prediksi model MPU6050 (Aman / diguncang / diangkat / terguling) + confidence, kemiringan, getaran, putaran |
+| Isi kotak amal | Persentase kepenuhan brankas dari VL53L0X |
+| Pengaturan Alarm | Saklar On/Off buzzer dan tombol **Hentikan alarm** (`/admin/buzzer/mute`, `/admin/buzzer/stop`) |
+| Cek infak yang belum terbaca | Foto berstatus `ragu`; pengurus mengisi nominal lalu **Simpan hasil cek** |
+| Pengeluaran & alokasi dana | Tabel pengeluaran + kategori, disimpan di `hasil/pengeluaran.json` dan `hasil/kategori.json` |
+| Riwayat | Grafik gerakan 10 menit terakhir / infak 7 hari terakhir + aktivitas terakhir |
+| Panel lipat | Detail 10 fitur sensor, foto deteksi terakhir, pengaturan dashboard |
+
+Metrik evaluasi model (accuracy, precision, recall, F1, confusion matrix) tidak lagi tampil di dashboard;
+lihat `ai/mpu6050/models/mpu6050_rf_evaluation.json` dan [Laporan_Modeling_MPU6050.md](Laporan_Modeling_MPU6050.md).
 
 Dashboard berjalan sepenuhnya offline di jaringan lokal; tidak memakai LLM atau layanan internet.
 
@@ -271,7 +281,7 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
 - Alur layar: `Kotak Amal / Silakan berinfaq` → `Uang terdeteksi` →
   `Menghitung...` → `Terima kasih! / Rp10.000` (status `ok`) atau `Terima kasih! / Semoga berkah`
   (status `ragu`/`kosong`/server mati — nominal tidak ditampilkan supaya tidak salah).
-- Saat nampan (`GPIO 25`) naik membuang uang ke brankas, servo penutup lubang (`GPIO 17`) otomatis menutup lubang pemasukan lalu membukanya lagi setelah nampan rata kembali.
+- Saat nampan (`GPIO 17`) naik membuang uang ke brankas, servo penutup lubang (`GPIO 13`) otomatis menutup lubang pemasukan lalu membukanya lagi setelah nampan rata kembali.
 - Vault ≥ 90%: `KOTAK PENUH / Hubungi pengurus`. Saat alarm MPU aktif di posisi idle: `PERINGATAN! / Kotak <Kelas>`.
 - Server menyediakan `GET /lcd` → `seq;status;total;terkumpul`. Total tersimpan di `hasil/total.json`
   (hapus file ini untuk reset ke Rp0). Hanya kamera `top` yang dihitung.
@@ -280,10 +290,10 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
   - `s` — self-check (MPU6050, VL53L0X, IR, LCD, Wi-Fi)
   - `c` — jalankan satu siklus donasi lengkap
   - `p` — kirim trigger foto ke ESP32-CAM
-  - `d` / `g` — miringkan nampan servo sekali / toggle servo penutup lubang (GPIO 17)
+  - `d` / `g` — miringkan nampan servo sekali / toggle servo penutup lubang (GPIO 13)
   - `b` / `l` — uji buzzer (GPIO 4) / nyala-matikan MOSFET LED
   - `i` / `v` / `m` — cek IR / toggle live VL53L0X / toggle live MPU6050
-  - angka (mis. `150`) — gerakkan servo nampan (`GPIO 25`) ke sudut tertentu
+  - angka (mis. `150`) — gerakkan servo nampan (`GPIO 17`) ke sudut tertentu
   - `f` / `r` — toggle stream `[FEAT]` / `[RAW]` (dipakai otomatis oleh `scripts/record.py`)
 
 ---

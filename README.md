@@ -62,6 +62,7 @@ Jalankan `server.py` dulu, lalu:
 
 ```bash
 ai\.venv\Scripts\python -m streamlit run dashboard.py      # Windows
+ai/.venv/bin/python -m streamlit run dashboard.py          # Linux
 ```
 
 Satu halaman untuk pengurus masjid:
@@ -89,8 +90,9 @@ Tidak ada tombol reset di dashboard. Untuk mengulang dari nol (total infak, riwa
 log alarm, foto ragu, pengeluaran), hentikan `server.py` dulu (Ctrl+C), lalu:
 
 ```bash
-ai\.venv\Scripts\python scripts/reset_data.py          # ketik "reset" untuk konfirmasi
+ai\.venv\Scripts\python scripts/reset_data.py          # Windows; ketik "reset" untuk konfirmasi
 ai\.venv\Scripts\python scripts/reset_data.py --foto   # sekalian hapus foto di photos/
+ai/.venv/bin/python scripts/reset_data.py              # Linux
 ```
 
 Dataset, model, dan kategori pengeluaran buatan sendiri tidak ikut terhapus.
@@ -103,7 +105,7 @@ Foto masjid sendiri bisa dipakai sebagai banner: simpan sebagai `assets/masjid.j
 
 - Panduan menjalankan sistem: [docs/HOW_TO_USE.md](docs/HOW_TO_USE.md)
 - Draf laporan akhir SIC: [docs/Laporan_Akhir_Smart_Kotak_Amal.docx](docs/Laporan_Akhir_Smart_Kotak_Amal.docx) (bagian bertanda kuning diisi tim)
-- Skema rangkaian: [docs/Skema_Rangkaian.png](docs/Skema_Rangkaian.png) · naskah video: [docs/Naskah_Video_Demo.md](docs/Naskah_Video_Demo.md)
+- Skema rangkaian: [docs/Skema_Rangkaian.png](docs/Skema_Rangkaian.png) · naskah video: [demo](docs/Naskah_Video_Demo.md), [dashboard](docs/Naskah_Video_Dashboard.md)
 - Uji skenario bagian H: `scripts/uji_skenario.py` (lihat HOW_TO_USE bagian 7b)
 - Alur kerja sistem end-to-end: [docs/Alur_Workflow_Sistem.md](docs/Alur_Workflow_Sistem.md)
 - Alur pengumpulan dan cleaning dataset: [dokumen DOCX](docs/Alur_Pengumpulan_dan_Cleaning_Dataset.docx)
