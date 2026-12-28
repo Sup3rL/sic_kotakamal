@@ -86,7 +86,7 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
    - Mematikan MOSFET LED (`GPIO 18`) dan Buzzer (`GPIO 4`) sebelum pin diset output.
    - Mengarahkan servo nampan (`GPIO 17`) ke `TRAY_FLAT` (`180°`) dan servo penutup lubang (`GPIO 13`) ke `SLOT_OPEN` (`23°`).
    - Memindai I2C (`SDA 21 / SCL 22`): MPU6050 (`0x68`), VL53L0X (`0x29`), dan LCD 16x2 (`0x27`/`0x3F`).
-   - Menghubungkan Wi-Fi (`WIFI_SSID`) di latar belakang dan menjalankan task FreeRTOS `mpuHttpWorker` (stack 8192 byte, antrean 2 item).
+   - Menghubungkan Wi-Fi (setelan dari portal HP, atau `secrets.h`) di latar belakang dan menjalankan task FreeRTOS `mpuHttpWorker` (stack 8192 byte, antrean 2 item).
 3. **ESP32-CAM ([firmware/esp32_cam/esp32_cam.ino](../firmware/esp32_cam/esp32_cam.ino)):**
    - Menginisialisasi sensor kamera (`FRAMESIZE_VGA` 640×480 JPEG), terhubung ke Wi-Fi yang sama, lalu menunggu pulsa `HIGH` di `GPIO 13`.
 

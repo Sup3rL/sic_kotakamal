@@ -58,7 +58,7 @@ repo) dan folder `docs/`. Diperbarui 7 Desember 2026 sesuai isi kode di repo.
 | Server & inference | `server.py` (Python `http.server`, port 8000) di **laptop** menjalankan kedua model; bukan FastAPI, bukan di ESP32 |
 | Penyimpanan | File di `hasil/` (tidak di-commit): `log.txt` (deteksi uang), `mpu_log.txt`, `latest.json`, `total.json`, foto berkotak; foto asli di `photos/`. Belum ada SQLite dan belum ada antrean offline di ESP32 |
 | Dashboard | Streamlit `dashboard.py`: satu halaman untuk pengurus, data live dari `server.py` (refresh 1 detik): infak, status kotak, isi brankas, alarm, cek foto ragu, pengeluaran, riwayat. Mode Simulasi dan tab evaluasi model sudah dihapus (commit `8c1c08f`). Tidak memakai LLM (bagian I guideline opsional, tidak diambil) |
-| Kredensial | Wi-Fi dan alamat server di `firmware/*/secrets.h` (diabaikan git; template `secrets.example.h`). Password lama masih ada di riwayat git repo publik, jadi password hotspot sebaiknya diganti |
+| Kredensial | Wi-Fi dan alamat server bisa diatur dari HP lewat portal WiFiManager (`firmware/*/wifi_setup.h`); nilai awalnya di `firmware/*/secrets.h` (diabaikan git; template `secrets.example.h`). Password lama masih ada di riwayat git repo publik, jadi password hotspot sebaiknya diganti |
 
 ### Sudah dikonfirmasi tim (tidak perlu diubah)
 - YOLO untuk deteksi uang dan inference di laptop (bukan Edge Impulse) dianggap sudah boleh.

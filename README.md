@@ -26,6 +26,7 @@ docs/                      Panduan, alur workflow, laporan modeling, dokumen dat
 firmware/
   esp32_main/esp32_main.ino ESP32 utama: IR, servo, LED, VL53L0X, LCD, MPU6050, buzzer, HTTP
   esp32_cam/esp32_cam.ino   ESP32-CAM: capture dan kirim foto lewat HTTP
+  */wifi_setup.h            Atur Wi-Fi + alamat server dari HP (WiFiManager); isi kedua salinan harus sama
   */secrets.example.h       Template Wi-Fi + alamat server; salin ke secrets.h (tidak di-commit)
 photos/                    Foto kamera
 scripts/                   record.py, clean_data.py, uji_skenario.py, dan utilitas CSV

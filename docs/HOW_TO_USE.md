@@ -90,7 +90,8 @@ setup.bat
 1. Cek IP laptop di jaringan yang dipakai ESP32:
    - **Arch:** `ip addr` → IP di interface Wi-Fi/Ethernet
    - **Windows:** `ipconfig` → **Wireless LAN adapter Wi-Fi → IPv4 Address**
-2. Wi-Fi dan alamat server disimpan di `secrets.h`, **bukan** di file `.ino`, supaya password tidak
+2. Pasang library **WiFiManager** (tzapu) lewat Library Manager Arduino IDE.
+3. Nilai awal Wi-Fi dan alamat server disimpan di `secrets.h`, **bukan** di file `.ino`, supaya password tidak
    ikut ter-upload ke GitHub (file ini diabaikan git). Di **masing-masing** folder
    `firmware/esp32_cam/` dan `firmware/esp32_main/`, salin `secrets.example.h` menjadi `secrets.h`,
    lalu isi dengan nilai yang sama:
@@ -99,14 +100,33 @@ setup.bat
    #define SECRET_WIFI_SSID "nama-wifi"
    #define SECRET_WIFI_PASS "password-wifi"
    #define SECRET_SERVER    "http://<IP_LAPTOP>:8000"
+   #define SECRET_PORTAL_PASS "password-portal"   // minimal 8 karakter
    ```
 
-3. Flash ulang `firmware/esp32_cam/esp32_cam.ino` ke ESP32-CAM (Board: "AI Thinker ESP32-CAM", PSRAM enabled).
+4. Flash ulang `firmware/esp32_cam/esp32_cam.ino` ke ESP32-CAM (Board: "AI Thinker ESP32-CAM", PSRAM enabled).
    Jika upload gagal: tahan **IO0**, tap **RST**, lepas IO0, lalu upload lagi.
-4. Flash `firmware/esp32_main/esp32_main.ino` ke ESP32 utama.
+5. Flash `firmware/esp32_main/esp32_main.ino` ke ESP32 utama.
 
-> Catatan: IP berubah jika ganti jaringan/restart. Cek ulang `ipconfig`/`ip addr` lalu
-> sesuaikan `SECRET_SERVER` di kedua `secrets.h`, lalu flash ulang.
+### Ganti Wi-Fi atau IP server dari HP (tanpa flash ulang)
+
+IP laptop bisa berubah jika ganti jaringan/restart. Atur ulang **kedua** ESP lewat HP, satu per satu:
+
+| Perangkat | Nama Wi-Fi portal | Cara membuka portal secara manual |
+|---|---|---|
+| ESP32 utama | `KotakAmal-Utama` | tahan tombol **BOOT** 3 detik, atau ketik `w` di Serial Monitor |
+| ESP32-CAM | `KotakAmal-Kamera` | ketik `wifi` di Serial Monitor |
+
+1. Portal terbuka sendiri jika Wi-Fi belum diatur, jika 1 menit setelah menyala belum tersambung, atau
+   jika koneksi yang tadinya jalan putus selama 5 menit. Jika tidak, buka secara manual.
+2. Di HP, sambungkan ke Wi-Fi portal. Password-nya `SECRET_PORTAL_PASS` (tanpa diisi: `kotakamal`).
+3. Buka `http://192.168.4.1` jika halamannya tidak muncul sendiri, lalu pilih **Configure WiFi**.
+4. Pilih Wi-Fi (2.4 GHz), isi password dan alamat server. IP saja cukup, mis. `192.168.1.10`. Jika hanya
+   alamat server yang berubah, kosongkan SSID dan password. Tekan **Save**.
+
+- Portal menutup sendiri setelah 2 menit tidak dipakai, lalu ESP mencoba Wi-Fi tersimpan lagi.
+- Setelan dari HP **mengalahkan** `secrets.h`, juga setelah flash ulang. Untuk kembali memakai
+  `secrets.h`: ketik `x` (ESP32 utama) atau `wifireset` (ESP32-CAM).
+- Password bawaan `kotakamal` tertulis di repo publik. Ganti sebelum kotak dipasang di tempat umum.
 
 ---
 
@@ -277,6 +297,7 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
 - Wiring: LCD + backpack I2C → SDA 21 / SCL 22 (satu jalur dengan MPU & VL53), VCC 5V, GND.
   Alamat 0x27/0x3F dideteksi otomatis. Layar kosong/kotak-kotak → putar potensiometer biru di belakang.
 - Library: **LiquidCrystal I2C** (Frank de Brabander).
+- `Atur WiFi di HP / KotakAmal-Utama` muncul saat portal Wi-Fi terbuka (lihat bagian 5).
 - Isi kedua `firmware/*/secrets.h` dengan `SECRET_WIFI_SSID`, `SECRET_WIFI_PASS`, `SECRET_SERVER` yang sama.
 - Alur layar: `Kotak Amal / Silakan berinfaq` → `Uang terdeteksi` →
   `Menghitung...` → `Terima kasih! / Rp10.000` (status `ok`) atau `Terima kasih! / Semoga berkah`
@@ -294,6 +315,7 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
   - `b` / `l` — uji buzzer (GPIO 4) / nyala-matikan MOSFET LED
   - `i` / `v` / `m` — cek IR / toggle live VL53L0X / toggle live MPU6050
   - angka (mis. `150`) — gerakkan servo nampan (`GPIO 17`) ke sudut tertentu
+  - `w` / `x` — buka portal Wi-Fi / hapus Wi-Fi yang tersimpan dari HP
   - `f` / `r` — toggle stream `[FEAT]` / `[RAW]` (dipakai otomatis oleh `scripts/record.py`)
 
 ---
@@ -337,11 +359,11 @@ Ambang yakin bisa diubah: `--thr 0.80` (default 0.65).
 |---|---|
 | Server tidak menyala, "GAGAL memuat AI" | Jalankan dari folder `ai/` memakai venv AI, pastikan `.venv/bin/python` |
 | Error `libGL.so.1` | `sudo pacman -S libglvnd mesa` (Arch) |
-| ESP32-CAM tidak mengirim (foto tidak muncul) | Pastikan IP di `firmware/esp32_cam/esp32_cam.ino` benar & satu jaringan; cek Wi-Fi kamera (Serial Monitor) |
+| ESP32-CAM tidak mengirim (foto tidak muncul) | Cek alamat server dan Wi-Fi kamera di Serial Monitor; atur ulang lewat portal `KotakAmal-Kamera` (bagian 5) |
 | POST gagal / connection refused | Server `server.py` belum jalan — mulai dulu, baru masukkan uang |
 | Port 8000 tidak bisa diakses dari ESP32 | Izinkan port di firewall (`ufw allow 8000` / `firewalld`) |
 | Foto tersimpan tapi status selalu `ragu` | Periksa pencahayaan, pantulan, dan posisi uang. Fallback Gemini belum diimplementasikan. |
-| Tidak ada baris `[MPU]` di terminal server | Pastikan ESP32 main tersambung ke Wi-Fi yang sama, alamat `SERVER` benar, dan model `mpu6050_rf.joblib` berhasil dimuat |
+| Tidak ada baris `[MPU]` di terminal server | Pastikan ESP32 main tersambung ke Wi-Fi yang sama, alamat server benar (bagian 5), dan model `mpu6050_rf.joblib` berhasil dimuat |
 
 ---
 

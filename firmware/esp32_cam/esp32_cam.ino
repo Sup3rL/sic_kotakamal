@@ -15,6 +15,8 @@
  * Serial Monitor 115200. Commands (changes apply at once and survive a restart):
  *   c = take + send a photo    show = all settings    help = list    reset = back to defaults
  *   <name> <value>, e.g. "brightness 1", "exposure 300", "flip 1"
+ *   wifi = open the Wi-Fi setup page    wifireset = forget the saved Wi-Fi
+ * Library (Library Manager): WiFiManager (by tzapu).
  */
 
 #include "esp_camera.h"
@@ -22,15 +24,11 @@
 #include <HTTPClient.h>
 #include <Preferences.h>
 
-// ---------- Settings: change these ----------
 // ---------- Wi-Fi + AI server ----------
-// Values live in secrets.h (not committed). Copy secrets.example.h to secrets.h and fill it in.
-// Leave WIFI_SSID empty ("") to run without Wi-Fi. SERVER = laptop running server.py, port 8000
-// (laptop IP: `ip -4 -br addr` on Linux, `ipconfig` on Windows).
-#include "secrets.h"
-const char* WIFI_SSID = SECRET_WIFI_SSID;
-const char* WIFI_PASS = SECRET_WIFI_PASS;
-const char* SERVER    = SECRET_SERVER;
+// Set from a phone (see wifi_setup.h); secrets.h only holds the first-boot values.
+#define PORTAL_NAME   "KotakAmal-Kamera"
+#define PORTAL_BUTTON -1                     // IO0 is the camera clock here: use the "wifi" command
+#include "wifi_setup.h"
 const char* CAM_NAME  = "top";     // "top" on the camera above the tray, "side" on the angled one
 
 // ---------- Camera settings: the defaults; change them live over Serial ----------
@@ -119,7 +117,7 @@ void showSettings(bool withHelp) {
   for (int i = 0; i < N_SETTINGS; i++)
     Serial.printf("%c %-10s %5d   (%d..%d)  %s\n", cfg[i].value != cfgDefault[i] ? '*' : ' ',
                   cfg[i].name, cfg[i].value, cfg[i].lo, cfg[i].hi, withHelp ? cfg[i].help : "");
-  if (withHelp) Serial.println("Type <name> <value>, e.g. brightness 1. Also: c = photo, show, help, reset");
+  if (withHelp) Serial.println("Type <name> <value>, e.g. brightness 1. Also: c = photo, show, help, reset, wifi, wifireset");
 }
 
 void setSetting(int i, int v) {
@@ -154,31 +152,6 @@ bool initCamera() {
   return true;
 }
 
-// Starts one Wi-Fi attempt and returns at once, so the trigger pin is never missed while connecting.
-const uint32_t WIFI_RETRY_MS = 15000;
-void startWifi() {
-  WiFi.disconnect();
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
-  Serial.printf("[WIFI] connecting to \"%s\" in the background\n", WIFI_SSID);
-}
-
-void wifiTick() {
-  static bool wasConnected = false;
-  static uint32_t lastTry = millis();
-  bool conn = WiFi.status() == WL_CONNECTED;
-  if (conn != wasConnected) {
-    wasConnected = conn;
-    lastTry = millis();
-    if (conn) Serial.printf("[WIFI] OK, IP: %s\n", WiFi.localIP().toString().c_str());
-    else Serial.println("[WIFI] disconnected");
-  }
-  if (!conn && millis() - lastTry > WIFI_RETRY_MS) {
-    Serial.printf("[WIFI] FAILED (status %d). Check SSID/password; the hotspot must be 2.4 GHz.\n", (int)WiFi.status());
-    lastTry = millis();
-    startWifi();
-  }
-}
-
 void captureAndSend() {
   Serial.println("Taking photo...");
   if (cfg[FLASH].value) digitalWrite(PIN_LIGHT, HIGH);
@@ -197,7 +170,7 @@ void captureAndSend() {
     esp_camera_fb_return(fb);
     return;
   }
-  String url = String(SERVER) + "/capture?cam=" + CAM_NAME;
+  String url = String(serverUrl) + "/capture?cam=" + CAM_NAME;
   Serial.printf("Photo OK (%u bytes). Sending to %s ... (can take up to 10 s)\n", fb->len, url.c_str());
   HTTPClient http;
   http.setConnectTimeout(5000);
@@ -216,6 +189,8 @@ void runCommand(String line) {
   line.replace('=', ' ');
   if (!line.length()) return;
   if (line == "c") { captureAndSend(); return; }
+  if (line == "wifi") { portalRequest(); return; }
+  if (line == "wifireset") { wifiForget(); return; }
   if (line == "show") { showSettings(false); return; }
   if (line == "help" || line == "?") { showSettings(true); return; }
   if (line == "reset") {
@@ -272,14 +247,12 @@ void setup() {
     delay(2000);
     ESP.restart();
   }
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(false);   // wifiTick() retries; two retry loops would fight
-  startWifi();
+  wifiSetupBegin();
   Serial.printf("Ready: camera \"%s\". Type help for the camera settings\n", CAM_NAME);
 }
 
 void loop() {
-  wifiTick();
+  wifiSetupTick(digitalRead(PIN_TRIGGER) == LOW);
 
   bool trig = digitalRead(PIN_TRIGGER);
   if (trig == HIGH && lastTrigger == LOW) {   // rising edge only

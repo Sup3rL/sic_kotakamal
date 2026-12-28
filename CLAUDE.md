@@ -14,7 +14,8 @@ Baca [Konteks.md](Konteks.md) untuk desain dan status proyek, [README.md](README
 - `ai/mpu6050/models/`: model MPU6050 dan laporan evaluasi.
 - `dashboard.py`: dashboard Streamlit; membaca data live dari `server.py` (`/dashboard.json`, `/mpu/history`).
 - `scripts/uji_skenario.py`: uji skenario end-to-end bagian H, hasil ke `docs/hasil_uji/`.
-- `firmware/*/secrets.h`: Wi-Fi dan alamat server (git-ignored; template `secrets.example.h`).
+- `firmware/*/wifi_setup.h`: portal Wi-Fi + alamat server dari HP (WiFiManager); kedua salinan harus identik.
+- `firmware/*/secrets.h`: nilai awal Wi-Fi dan alamat server (git-ignored; template `secrets.example.h`).
 - `server.py`: terima foto ESP32-CAM untuk deteksi uang dan fitur MPU dari ESP32 utama untuk klasifikasi gerakan.
 
 ## Aturan kerja

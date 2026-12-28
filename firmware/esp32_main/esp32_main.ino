@@ -22,7 +22,7 @@
  *
  * Board: "ESP32 Dev Module" (or "DOIT ESP32 DEVKIT V1"). NOT "AI Thinker ESP32-CAM".
  * Libraries (Library Manager): ESP32Servo, VL53L0X (by Pololu),
- *   LiquidCrystal I2C (by Frank de Brabander). Wire, WiFi, HTTPClient are built in.
+ *   LiquidCrystal I2C (by Frank de Brabander), WiFiManager (by tzapu). Wire, WiFi, HTTPClient are built in.
  *
  * Wiring:
  *   IR FC-51 OUT          -> GPIO 5    (VCC 3V3, GND)
@@ -43,6 +43,7 @@
  *   v = VL53 live on/off                             m = MPU live on/off
  *   f = [FEAT] rows (1/s, for scikit-learn)          r = [RAW] rows (50/s, for Edge Impulse)
  *   t = LCD test (shows a fake "Rp10.000" thank-you screen)
+ *   w = open the Wi-Fi setup page (or hold the BOOT button 3 s)      x = forget the saved Wi-Fi
  *   a number (e.g. 150) = move the tray servo there.
  * record.py turns f and r on by itself (close the Serial Monitor first). While f or r is on, HTTP
  * polling and MPU inference are paused so dataset capture stays isolated from network work.
@@ -60,13 +61,10 @@
 #include <esp_system.h>
 
 // ---------- Wi-Fi + AI server ----------
-// Values live in secrets.h (not committed). Copy secrets.example.h to secrets.h and fill it in.
-// Leave WIFI_SSID empty ("") to run without Wi-Fi. SERVER = laptop running server.py, port 8000
-// (laptop IP: `ip -4 -br addr` on Linux, `ipconfig` on Windows).
-#include "secrets.h"
-const char* WIFI_SSID = SECRET_WIFI_SSID;
-const char* WIFI_PASS = SECRET_WIFI_PASS;
-const char* SERVER    = SECRET_SERVER;
+// Set from a phone (see wifi_setup.h); secrets.h only holds the first-boot values.
+#define PORTAL_NAME   "KotakAmal-Utama"      // max 16 characters: also shown on the LCD
+#define PORTAL_BUTTON 0                      // BOOT button on the DevKit: hold 3 s
+#include "wifi_setup.h"
 // Enum types must be declared before Arduino generates function prototypes.
 enum State { IDLE, COLLECTING, CAPTURING, CLOSING, DUMPING, RETURNING };
 enum MpuAlarm { ALARM_NONE, ALARM_SHAKE, ALARM_LIFT, ALARM_TIP };
@@ -373,7 +371,7 @@ struct MpuFeatureRow {
 QueueHandle_t mpuFeatureQueue = nullptr;
 
 void queueMpuFeatures(const float mean[3], const float sd[3], bool servo) {
-  if (!mpuFeatureQueue || !WIFI_SSID[0] || WiFi.status() != WL_CONNECTED || servo || featSerial || rawSerial) return;
+  if (!mpuFeatureQueue || WiFi.status() != WL_CONNECTED || servo || featSerial || rawSerial) return;
   MpuFeatureRow row = {{mean[0], mean[1], mean[2]}, {sd[0], sd[1], sd[2]},
                        win.accMax, win.accMin, win.gyroMax, win.gyroSum / win.n};
   if (xQueueSend(mpuFeatureQueue, &row, 0) != pdTRUE) {
@@ -494,20 +492,12 @@ long lastSeq = -1;
 bool waitResult = false;
 unsigned long resultDeadline = 0, nextPoll = 0, nextSync = 0;
 
-void wifiBegin() {
-  if (!WIFI_SSID[0]) return;
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);         // does not wait: the box works while Wi-Fi connects
-  Serial.printf("[WIFI]   connecting to \"%s\" in the background\n", WIFI_SSID);
-}
-
 bool fetchLcd(long& seq, String& status, long& total) {
   if (WiFi.status() != WL_CONNECTED) return false;
   HTTPClient http;
   http.setConnectTimeout(700);
   http.setTimeout(1000);
-  http.begin(String(SERVER) + "/lcd");
+  http.begin(String(serverUrl) + "/lcd");
   bool ok = false;
   if (http.GET() == 200) {
     String b = http.getString();
@@ -544,7 +534,7 @@ void mpuHttpWorker(void* parameter) {
     HTTPClient http;
     http.setConnectTimeout(700);
     http.setTimeout(1500);
-    http.begin(String(SERVER) + "/mpu/predict");
+    http.begin(String(serverUrl) + "/mpu/predict");
     http.addHeader("Content-Type", "application/json");
     int code = http.POST(body);
     if (code == 200) {
@@ -564,7 +554,6 @@ void mpuHttpWorker(void* parameter) {
 }
 
 void startMpuHttpWorker() {
-  if (!WIFI_SSID[0]) return;
   mpuFeatureQueue = xQueueCreate(2, sizeof(MpuFeatureRow));
   if (!mpuFeatureQueue) {
     Serial.println("[AI MPU] gagal membuat antrean HTTP");
@@ -660,8 +649,6 @@ void serverTick() {
   bool conn = WiFi.status() == WL_CONNECTED;
   if (conn != wasConnected) {
     wasConnected = conn;
-    if (conn) Serial.printf("[WIFI]   OK, IP %s, server %s\n", WiFi.localIP().toString().c_str(), SERVER);
-    else if (WIFI_SSID[0]) Serial.println("[WIFI]   disconnected (LCD shows no amounts until it is back)");
     nextSync = 0;
   }
   if (state != IDLE) return;
@@ -688,7 +675,7 @@ void serverTick() {
     }
     if (millis() >= resultDeadline) {
       waitResult = false;
-      Serial.println("[AI]     no result from server.py in time (is it running? IP right in cam.ino?)");
+      Serial.println("[AI]     no result from server.py in time (is it running? server address right? type w)");
       showThanks("", 0);
     }
     return;
@@ -705,6 +692,7 @@ void lcdTick() {
   MpuAlarm alarm = getActiveAlarm();
   if (alarm != ALARM_NONE) { lcdShow("PERINGATAN!", "Kotak " + String(alarmName(alarm)), 0); return; }
   if (fullnessPct >= 90) { lcdShow("KOTAK PENUH", "Hubungi pengurus", 0); return; }
+  if (portalNeedsAttention()) { lcdShow("Atur WiFi di HP", PORTAL_NAME, 0); return; }
   lcdShow("Kotak Amal", "Silakan berinfaq", 0);
 }
 
@@ -742,11 +730,11 @@ void selfCheck(bool atBoot) {
   Serial.printf("[CAMERA] trigger pin %d -> CAM IO13. Type p, then look at the camera's Serial Monitor\n", PIN_TRIGGER);
   if (lcd) Serial.printf("[LCD]    OK (I2C 0x%02X). Type t to test\n", lcdAddr);
   else Serial.println("[LCD]    MISSING: nothing at I2C 0x27/0x3F. Check SDA 21 / SCL 22 / 5V / GND");
-  if (!WIFI_SSID[0]) Serial.println("[WIFI]   off (WIFI_SSID empty): LCD shows no amounts");
+  if (portalActive()) Serial.printf("[WIFI]   setup page open: join \"%s\", then http://192.168.4.1\n", PORTAL_NAME);
   else if (WiFi.status() == WL_CONNECTED)
-    Serial.printf("[WIFI]   OK, IP %s, server %s, last seq %ld\n", WiFi.localIP().toString().c_str(), SERVER, lastSeq);
-  else Serial.printf("[WIFI]   not connected yet to \"%s\" (2.4 GHz only)\n", WIFI_SSID);
-  Serial.println("Commands: s c p d g b l i v m f r t, or a number = tray servo angle");
+    Serial.printf("[WIFI]   OK, IP %s, server %s, last seq %ld\n", WiFi.localIP().toString().c_str(), serverUrl, lastSeq);
+  else Serial.printf("[WIFI]   not connected yet (2.4 GHz only). Type w to set it from a phone\n");
+  Serial.println("Commands: s c p d g b l i v m f r t w x, or a number = tray servo angle");
   Serial.println("================================");
 }
 
@@ -783,6 +771,8 @@ void serialCommands() {
   if (c == 'f') { featSerial = !featSerial; Serial.printf("[FEAT] %s\n", featSerial ? "ON" : "OFF"); }
   if (c == 'r') { rawSerial = !rawSerial; Serial.printf("[RAW] %s\n", rawSerial ? "ON" : "OFF"); }
   if (c == 't') showThanks("ok", 10000);
+  if (c == 'w') portalRequest();
+  if (c == 'x' && idle) wifiForget();
 }
 
 void vaultLive() {
@@ -818,7 +808,7 @@ void setup() {
   slotServo.attach(PIN_SLOT_SERVO, 500, 2400);
   setSlotClosed(false);
   lcdBegin();
-  wifiBegin();
+  wifiSetupBegin();
   startMpuHttpWorker();
 
   Serial.println("\nKotak Amal Cerdas - HTTP AI (money photo + MPU features -> server.py)");
@@ -829,6 +819,7 @@ void setup() {
 
 void loop() {
   donationFlow();
+  wifiSetupTick(state == IDLE && !waitResult && !featSerial && !rawSerial);
   serialCommands();
   sampleMotion();
   motionWindow();
