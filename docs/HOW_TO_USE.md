@@ -193,7 +193,7 @@ Dashboard berupa **satu halaman** untuk pengurus (tidak ada tab dan tidak ada mo
 |---|---|
 | Banner infak | Total infak terkumpul, infak hari ini, dana teralokasi, sisa saldo |
 | Status kotak | Prediksi model MPU6050 (Aman / diguncang / diangkat / terguling) + confidence, kemiringan, getaran, putaran |
-| Isi kotak amal | Persentase kepenuhan brankas dari VL53L0X |
+| Isi uang kertas / isi koin | Persentase kepenuhan tiap tempat, masing-masing dari satu VL53L0X |
 | Pengaturan Alarm | Saklar On/Off buzzer dan tombol **Hentikan alarm** (`/admin/buzzer/mute`, `/admin/buzzer/stop`) |
 | Cek infak yang belum terbaca | Foto berstatus `ragu`; pengurus mengisi nominal lalu **Simpan hasil cek** |
 | Pengeluaran & alokasi dana | Tabel pengeluaran + kategori, disimpan di `hasil/pengeluaran.json` dan `hasil/kategori.json` |
@@ -303,7 +303,7 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
   `Menghitung...` → `Terima kasih! / Rp10.000` (status `ok`) atau `Terima kasih! / Semoga berkah`
   (status `ragu`/`kosong`/server mati — nominal tidak ditampilkan supaya tidak salah).
 - Saat nampan (`GPIO 17`) naik membuang uang ke brankas, servo penutup lubang (`GPIO 13`) otomatis menutup lubang pemasukan lalu membukanya lagi setelah nampan rata kembali.
-- Vault ≥ 90%: `KOTAK PENUH / Hubungi pengurus`. Saat alarm MPU aktif di posisi idle: `PERINGATAN! / Kotak <Kelas>`.
+- Tempat uang kertas ≥ 90%: `KOTAK PENUH / Hubungi pengurus`; tempat koin ≥ 90%: `KOIN PENUH / Hubungi pengurus`. Saat alarm MPU aktif di posisi idle: `PERINGATAN! / Kotak <Kelas>`.
 - Server menyediakan `GET /lcd` → `seq;status;total;terkumpul`. Total tersimpan di `hasil/total.json`
   (hapus file ini untuk reset ke Rp0). Hanya kamera `top` yang dihitung.
 - Uji LCD tanpa uang: ketik `t` di Serial Monitor ESP32 main (115200 baud).
@@ -313,10 +313,28 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
   - `p` — kirim trigger foto ke ESP32-CAM
   - `d` / `g` — miringkan nampan servo sekali / toggle servo penutup lubang (GPIO 13)
   - `b` / `l` — uji buzzer (GPIO 4) / nyala-matikan MOSFET LED
-  - `i` / `v` / `m` — cek IR / toggle live VL53L0X / toggle live MPU6050
+  - `i` / `v` / `m` — cek IR / toggle live kedua VL53L0X / toggle live MPU6050
   - angka (mis. `150`) — gerakkan servo nampan (`GPIO 17`) ke sudut tertentu
   - `w` / `x` — buka portal Wi-Fi / hapus Wi-Fi yang tersimpan dari HP
   - `f` / `r` — toggle stream `[FEAT]` / `[RAW]` (dipakai otomatis oleh `scripts/record.py`)
+
+### Koin (CH-926) dan dua VL53L0X
+
+| Kabel | Ke |
+|---|---|
+| VL53L0X uang kertas: VIN, GND, SDA, SCL | 3V3, GND, GPIO 21, GPIO 22 (XSHUT dibiarkan kosong) |
+| VL53L0X koin: VIN, GND, SDA, SCL | 3V3, GND, GPIO 21, GPIO 22 |
+| VL53L0X koin: **XSHUT** | **GPIO 25** (wajib, karena alamat awal kedua sensor sama-sama `0x29`) |
+| CH-926: DC12V, GND | adaptor 12V; GND-nya disatukan dengan GND ESP32 |
+| CH-926: COIN | GPIO 27 (saklar CH-926 di posisi NO) |
+
+- Sebelum menyambung COIN ke ESP32, ukur tegangannya terhadap GND saat CH-926 menyala. Lebih dari 3,3 V: jangan
+  disambung langsung, pakai optocoupler atau level shifter.
+- Koin dikenali dari jumlah pulsa; tabel `COINS` di `esp32_main.ino` harus sama dengan hasil training CH-926.
+  Setiap koin tercetak di Serial Monitor, mis. `[COIN]   5 pulses -> Rp500`.
+- Koin dikirim ke `POST /coin` dan langsung masuk total. Saat Wi-Fi/server mati, koin antre di ESP32 (hilang kalau
+  ESP32 restart). Pulsa yang tidak ada di tabel tidak masuk total, hanya dicatat di aktivitas terakhir.
+- Kalibrasi tempat koin: ketik `v`, baca jarak saat kosong dan saat penuh, isi `COIN_EMPTY_MM` / `COIN_FULL_MM`.
 
 ---
 

@@ -13,7 +13,7 @@ repo) dan folder `docs/`. Diperbarui 7 Desember 2026 sesuai isi kode di repo.
   transparan bagi jamaah, dan kotak amal sering dicuri/dibobol.
 - **Solusi:**
   - Uang kertas dibaca nominalnya oleh AI.
-  - Koin Rp500/Rp1.000 dipilah mekanis berdasarkan ukuran.
+  - Koin Rp100-Rp1.000 dikenali acceptor CH-926 lewat lubang koin sendiri.
   - Setiap donasi dicatat (waktu, nominal, confidence, foto bukti) dan tampil real-time di dashboard.
   - Kepenuhan brankas dipantau, dan ada deteksi gerakan mencurigakan.
 - Kotak dipasang diam di masjid (tidak dipindah-pindah), ukuran 20 × 25 × 35 cm (L × P × T).
@@ -50,11 +50,11 @@ repo) dan folder `docs/`. Diperbarui 7 Desember 2026 sesuai isi kode di repo.
 | Ruang baca | Uang jatuh dari celah atas ke **nampan hitam doff**, terdeteksi satu IR FC-51. LED putih lewat MOSFET D4184 menerangi ruang baca, ESP32-CAM di atas nampan mengambil satu foto per donasi |
 | Servo | **MG996R** memiringkan nampan (`TRAY_FLAT` 180° → `TRAY_DUMP` 90°) agar uang turun ke brankas. **Servo kedua** menutup celah atas selama nampan miring. Foto ulang/goyang nampan **belum** diimplementasi |
 | Pembaca nominal | **ESP32-CAM + YOLO26n (ONNX)**. Model aktif `uang_kertas_kotak_v2.onnx` (7 kelas uang kertas `k1000 … k100000`, fine-tune dengan foto kotak sendiri; koin tidak dibaca kamera). Ambang yakin 0,65; status per foto `ok` / `ragu` / `kosong`; total terkumpul hanya menjumlah status `ok`. Gemini Decision belum diimplementasi |
-| Koin | Koin di nampan ikut difoto dan dibaca model (`c100`–`c1000`). Pemilah koin mekanis (Opsi A + corong C1, IR per saluran) masih rancangan dan **belum ada di firmware** |
+| Koin | Lubang koin sendiri dengan acceptor **CH-926**: jumlah pulsa menentukan nominal (tabel `COINS` di firmware), koin langsung jatuh ke tempat koin tanpa foto, dikirim lewat `POST /coin`. Pemilah koin mekanis tidak dibuat |
 | Model keamanan | **Random Forest 4 kelas** (`Normal`, `Diguncang`, `Diangkat`, `Terguling`) dari 10 fitur MPU6050 per detik (window 50 sampel @50 Hz). MPU6050 dan buzzer sudah terpasang |
 | Respons aktuator | Kelas bahaya dengan confidence ≥ 0,65 dua kali berturut-turut → buzzer GPIO 4 (pola per kelas) + LCD `PERINGATAN! / Kotak <Kelas>`. Mati setelah 2× `Normal` atau server diam > 10 detik. Fitur dilewati saat servo bergerak |
-| Kepenuhan | VL53L0X di langit-langit brankas (kalibrasi: kosong 180 mm, penuh 40 mm); ≥ 90% → LCD `KOTAK PENUH / Hubungi pengurus` |
-| Komunikasi | HTTP melalui Wi-Fi lokal: ESP32-CAM `POST /capture?cam=top`, ESP32 utama `POST /mpu/predict` dan `GET /lcd`; dashboard `GET /dashboard.json`, `GET /mpu/history`. MQTT tidak dipakai |
+| Kepenuhan | Dua VL53L0X: tempat uang kertas (kalibrasi: kosong 180 mm, penuh 40 mm) dan tempat koin (**belum dikalibrasi**); ≥ 90% → LCD `KOTAK PENUH` atau `KOIN PENUH / Hubungi pengurus` |
+| Komunikasi | HTTP melalui Wi-Fi lokal: ESP32-CAM `POST /capture?cam=top`, ESP32 utama `POST /mpu/predict`, `POST /coin`, dan `GET /lcd`; dashboard `GET /dashboard.json`, `GET /mpu/history`. MQTT tidak dipakai |
 | Server & inference | `server.py` (Python `http.server`, port 8000) di **laptop** menjalankan kedua model; bukan FastAPI, bukan di ESP32 |
 | Penyimpanan | File di `hasil/` (tidak di-commit): `log.txt` (deteksi uang), `mpu_log.txt`, `latest.json`, `total.json`, foto berkotak; foto asli di `photos/`. Belum ada SQLite dan belum ada antrean offline di ESP32 |
 | Dashboard | Streamlit `dashboard.py`: satu halaman untuk pengurus, data live dari `server.py` (refresh 1 detik): infak, status kotak, isi brankas, alarm, cek foto ragu, pengeluaran, riwayat. Mode Simulasi dan tab evaluasi model sudah dihapus (commit `8c1c08f`). Tidak memakai LLM (bagian I guideline opsional, tidak diambil) |
@@ -76,7 +76,9 @@ repo) dan folder `docs/`. Diperbarui 7 Desember 2026 sesuai isi kode di repo.
 | Servo penutup celah | GPIO 13 |
 | MOSFET D4184 → LED ruang baca | GPIO 18 |
 | Trigger ke ESP32-CAM | GPIO 16 → IO13 CAM (GND disatukan) |
-| MPU6050 (0x68), VL53L0X (0x29), LCD 16x2 I2C (0x27/0x3F) | Satu bus: SDA 21, SCL 22 |
+| MPU6050 (0x68), VL53L0X uang (0x30), VL53L0X koin (0x29), LCD 16x2 I2C (0x27/0x3F) | Satu bus: SDA 21, SCL 22 |
+| XSHUT VL53L0X koin | GPIO 25 (menahan sensor koin saat alamat sensor uang dipindah ke 0x30) |
+| CH-926 COIN (pulsa) | GPIO 27; daya CH-926 12V, GND disatukan |
 | ESP32-CAM | AI-Thinker, JPEG VGA 640×480, `CAM_NAME = "top"`; setelan kamera (brightness, exposure, flip, dll.) diubah lewat Serial dan disimpan di flash |
 | Daya | Adaptor 5V 3A |
 

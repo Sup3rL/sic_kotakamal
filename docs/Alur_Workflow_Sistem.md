@@ -85,7 +85,7 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
 2. **ESP32 Utama ([firmware/esp32_main/esp32_main.ino](../firmware/esp32_main/esp32_main.ino)):**
    - Mematikan MOSFET LED (`GPIO 18`) dan Buzzer (`GPIO 4`) sebelum pin diset output.
    - Mengarahkan servo nampan (`GPIO 17`) ke `TRAY_FLAT` (`180°`) dan servo penutup lubang (`GPIO 13`) ke `SLOT_OPEN` (`23°`).
-   - Memindai I2C (`SDA 21 / SCL 22`): MPU6050 (`0x68`), VL53L0X (`0x29`), dan LCD 16x2 (`0x27`/`0x3F`).
+   - Memindai I2C (`SDA 21 / SCL 22`): MPU6050 (`0x68`), VL53L0X uang (`0x30`), VL53L0X koin (`0x29`), dan LCD 16x2 (`0x27`/`0x3F`).
    - Menghubungkan Wi-Fi (setelan dari portal HP, atau `secrets.h`) di latar belakang dan menjalankan task FreeRTOS `mpuHttpWorker` (stack 8192 byte, antrean 2 item).
 3. **ESP32-CAM ([firmware/esp32_cam/esp32_cam.ino](../firmware/esp32_cam/esp32_cam.ino)):**
    - Menginisialisasi sensor kamera (`FRAMESIZE_VGA` 640×480 JPEG), terhubung ke Wi-Fi yang sama, lalu menunggu pulsa `HIGH` di `GPIO 13`.
@@ -130,6 +130,7 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
 |---|---|---|
 | `POST /capture?cam=<nama>` | `esp32_cam.ino` | Terima JPEG, deteksi uang, simpan foto & log, update `total.json` |
 | `POST /mpu/predict` | `esp32_main.ino` (`mpuHttpWorker`) | Terima JSON 10 fitur MPU, prediksi kelas gerakan, catat `mpu_log.txt` |
+| `POST /coin` | `esp32_main.ino` (`coinHttpWorker`) | Terima koin CH-926 (`id`, `pulsa`, `nominal`), catat `log.txt`, update `total.json` |
 | `GET /lcd` | `esp32_main.ino` (`fetchLcd`) | Kembalikan teks `seq;status;total;terkumpul` untuk LCD 16x2 |
 | `GET /mpu/latest` | Browser / integrasi lain | Kembalikan JSON prediksi MPU terakhir (`waktu`, `label`, `confidence`) |
 | `GET /dashboard.json` | Web UI `/` dan `dashboard.py` (tiap 1 detik) | Gabungan status MPU, 10 fitur terakhir, 15 riwayat, nominal uang, foto, & total terkumpul |
@@ -146,7 +147,9 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
 | Buzzer alarm | ESP32 Utama | `GPIO 4` | Output digital (`BUZZER_ACTIVE_LOW = false`) |
 | Sensor IR FC-51 | ESP32 Utama | `GPIO 5` | `INPUT_PULLUP`, interrupt `FALLING` |
 | Servo penutup lubang | ESP32 Utama | `GPIO 13` | PWM 50 Hz (`SLOT_OPEN = 23`, `SLOT_CLOSE = 0`), catu daya 5V 3A |
-| MPU6050 (`0x68`), VL53L0X (`0x29`), LCD 16x2 (`0x27`/`0x3F`) | ESP32 Utama | `SDA 21 / SCL 22` | Satu bus I2C |
+| MPU6050 (`0x68`), VL53L0X uang (`0x30`), VL53L0X koin (`0x29`), LCD 16x2 (`0x27`/`0x3F`) | ESP32 Utama | `SDA 21 / SCL 22` | Satu bus I2C |
+| XSHUT VL53L0X koin | ESP32 Utama | `GPIO 25` | Menahan sensor koin saat alamat sensor uang dipindah |
+| CH-926 COIN | ESP32 Utama | `GPIO 27` | `INPUT_PULLUP`, interrupt; daya 12V, common GND |
 | Trigger ke kamera | ESP32 Utama → CAM | `GPIO 16 → GPIO 13` | Wajib common GND |
 | Servo nampan MG996R | ESP32 Utama | `GPIO 17` | PWM 50 Hz (`TRAY_FLAT = 180`, `TRAY_DUMP = 90`), catu daya 5V 3A |
 | MOSFET LED ruang baca | ESP32 Utama | `GPIO 18` | `MOSFET_ACTIVE_LOW = false` |

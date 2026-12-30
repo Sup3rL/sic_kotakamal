@@ -24,7 +24,7 @@ data/                      Dataset fitur dan sampel 50 Hz sebelum cleaning
 data_bersih/               Dataset hasil cleaning + ringkasan cleaning
 docs/                      Panduan, alur workflow, laporan modeling, dokumen dataset, guideline SIC
 firmware/
-  esp32_main/esp32_main.ino ESP32 utama: IR, servo, LED, VL53L0X, LCD, MPU6050, buzzer, HTTP
+  esp32_main/esp32_main.ino ESP32 utama: IR, servo, LED, 2x VL53L0X, CH-926 (koin), LCD, MPU6050, buzzer, HTTP
   esp32_cam/esp32_cam.ino   ESP32-CAM: capture dan kirim foto lewat HTTP
   */wifi_setup.h            Atur Wi-Fi + alamat server dari HP (WiFiManager); isi kedua salinan harus sama
   */secrets.example.h       Template Wi-Fi + alamat server; salin ke secrets.h (tidak di-commit)
@@ -71,7 +71,7 @@ Satu halaman untuk pengurus masjid:
 - **Infak terkumpul** (sorotan utama) beserta infak hari ini, dana yang sudah dialokasikan, dan sisa saldo.
 - **Status kotak** dari model MPU6050 (Aman / Kotak diguncang / diangkat / terguling) dengan bacaan sensor
   langsung: kemiringan, getaran, putaran.
-- **Isi kotak amal** (sensor jarak VL53L0X).
+- **Isi uang kertas** dan **isi koin** (dua sensor jarak VL53L0X).
 - **Pengaturan Alarm**: saklar On/Off (Off saat kotak dipindah atau dibersihkan) dan tombol **Hentikan alarm**.
 - **Cek infak yang belum terbaca** (panel lipat): foto yang nominalnya belum yakin terbaca model
   (status `ragu`, tidak masuk total).

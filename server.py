@@ -3,6 +3,8 @@
 Endpoint HTTP (port 8000):
     POST /capture?cam=top   <- dari ESP32-CAM (firmware/esp32_cam/esp32_cam.ino)
     POST /mpu/predict       <- fitur MPU6050 per detik dari ESP32 main (+ "isi_brankas" persen, opsional)
+                               dan "isi_koin" persen, opsional
+    POST /coin              <- koin dari CH-926 lewat ESP32 main: {"id", "pulsa", "nominal"}
     GET  /mpu/latest        -> prediksi MPU terbaru
     GET  /mpu/history       -> riwayat prediksi MPU + fitur (untuk dashboard Streamlit)
     GET  /donasi/history    -> riwayat deteksi uang dari hasil/log.txt (untuk dashboard Streamlit)
@@ -71,7 +73,7 @@ RAGU_DIR = OUT_DIR / "ragu"
 NAMA_FOTO = re.compile(r"^\d{8}_\d{6}_\d{3}$")   # nama file dari /capture, mis. 20261203_210512_123
 STOP_VALID_S = 30   # perintah "hentikan alarm" hangus kalau ESP32 tidak mengambilnya dalam 30 detik
 LCD_CAM = "top"   # hanya kamera ini yang dihitung (kalau nanti ada "side", donasi tidak terhitung dobel)
-# Model uang kertas saja (7 kelas k1000..k100000); koin tidak dibaca kamera.
+# Model uang kertas saja (7 kelas k1000..k100000); koin dibaca CH-926, masuk lewat POST /coin.
 # uang_kertas_kotak_v2 = uang_kertas_v2 yang di-fine-tune dengan ±285 foto ESP32-CAM dari kotak sendiri.
 MONEY_MODEL = HERE / "ai" / "money" / "models" / "uang_kertas_kotak_v2.onnx"
 
@@ -79,7 +81,10 @@ _lock = threading.Lock()
 _mpu_lock = threading.Lock()
 lcd_state = {"seq": 0, "status": "-", "total": 0, "terkumpul": 0}
 mpu_state = {"waktu": None, "label": None, "confidence": None}
-vault_state = {"persen": None, "waktu": None}   # isi brankas dari VL53L0X (dikirim bersama fitur MPU)
+vault_state = {"persen": None, "waktu": None}   # isi tempat uang kertas dari VL53L0X (dikirim bersama fitur MPU)
+coin_vault_state = {"persen": None, "waktu": None}   # isi tempat koin dari VL53L0X kedua
+coin_ids = deque(maxlen=500)   # id koin yang sudah dicatat: kiriman ulang dari ESP32 tidak dihitung dua kali
+NOMINAL_KOIN = (100, 200, 500, 1000)
 mpu_features = {}
 mpu_history = deque(maxlen=600)   # ±10 menit @1 Hz, terbaru di depan
 _admin_lock = threading.Lock()
@@ -222,6 +227,36 @@ def cek_ragu(nama, nominal):
     else:
         append_admin_log(f"Foto {datetime.fromisoformat(meta['waktu']):%H.%M} dicek manual: bukan uang")
     return 200, "tersimpan"
+
+
+def catat_koin(data):
+    """Catat satu koin dari CH-926. Mengembalikan (kode HTTP, pesan). ValueError kalau data tidak valid."""
+    kid, pulsa, nominal = data.get("id"), data.get("pulsa"), data.get("nominal")
+    if not isinstance(kid, str) or not 0 < len(kid) <= 40:
+        raise ValueError("id koin tidak valid")
+    if type(pulsa) is not int or type(nominal) is not int or not 0 < pulsa <= 1000:
+        raise ValueError("pulsa dan nominal harus angka")
+    if nominal != 0 and nominal not in NOMINAL_KOIN:
+        raise ValueError("nominal koin tidak dikenal")
+    ts = now()
+    with _lock:
+        if kid in coin_ids:
+            return "sudah tercatat"
+        if nominal > 0:
+            # seq sengaja tidak dinaikkan: ESP32 memakainya untuk menunggu hasil foto uang kertas
+            total = lcd_state["terkumpul"] + nominal
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
+            TOTAL_FILE.write_text(json.dumps({"seq": lcd_state["seq"], "terkumpul": total}), encoding="utf-8")
+            lcd_state["terkumpul"] = total
+        coin_ids.append(kid)
+    if nominal > 0:
+        line = f"{ts:%H:%M:%S} cam={LCD_CAM} status=koin total={format_rp(nominal)} n=1 pulsa={pulsa}"
+        print(line)
+        append_log(f"{ts:%Y-%m-%d %H:%M:%S} | {line}")
+    else:
+        print(f"[KOIN] {pulsa} pulsa tidak dikenal, tidak masuk total")
+        append_admin_log(f"Koin tidak dikenal ({pulsa} pulsa), tidak masuk total")
+    return "tersimpan"
 
 
 def update_lcd_state(status, total):
@@ -540,6 +575,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/mpu/predict":
             self._handle_mpu_predict()
             return
+        if url.path == "/coin":
+            self._handle_coin()
+            return
         if url.path.startswith("/admin/"):
             self._handle_admin(url)
             return
@@ -596,8 +634,25 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _handle_coin(self):
+        length = int(self.headers.get("Content-Length", 0))
+        if length <= 0 or length > 1024:
+            self._send_json(400, {"error": "body JSON kosong atau terlalu besar"})
+            return
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("body harus berupa objek JSON")
+            pesan = catat_koin(data)
+        except ValueError as e:   # termasuk JSON/UTF-8 rusak
+            self._send_json(400, {"error": str(e)})
+            return
+        with _lock:
+            terkumpul = lcd_state["terkumpul"]
+        self._send_json(200, {"pesan": pesan, "terkumpul": terkumpul})
+
     def _handle_mpu_predict(self):
-        global mpu_state, mpu_features, vault_state
+        global mpu_state, mpu_features, vault_state, coin_vault_state
         length = int(self.headers.get("Content-Length", 0))
         if length <= 0 or length > 4096:
             self._send_json(400, {"error": "body JSON kosong atau terlalu besar"})
@@ -621,15 +676,19 @@ class Handler(BaseHTTPRequestHandler):
             "label": prediction["label"],
             "confidence": prediction["confidence"],
         }
-        try:
-            isi = int(features.get("isi_brankas", -1))
-        except (TypeError, ValueError):
-            isi = -1
+        def persen(kunci):
+            try:
+                return int(features.get(kunci, -1))
+            except (TypeError, ValueError):
+                return -1
+        isi, isi_koin = persen("isi_brankas"), persen("isi_koin")
         with _mpu_lock:
             mpu_state = result
             mpu_features = clean_features
             if 0 <= isi <= 100:
                 vault_state = {"persen": isi, "waktu": result["waktu"]}
+            if 0 <= isi_koin <= 100:
+                coin_vault_state = {"persen": isi_koin, "waktu": result["waktu"]}
             mpu_history.appendleft({**result, **clean_features})
         line = f"{result['waktu']} | label={result['label']} confidence={result['confidence']:.3f}"
         print(f"[MPU] {line}")
@@ -682,6 +741,7 @@ class Handler(BaseHTTPRequestHandler):
             mpu = dict(mpu_state)
             feats = dict(mpu_features)
             vault = dict(vault_state)
+            coin_vault = dict(coin_vault_state)
             hist = list(mpu_history)[:HTML_HISTORY_ROWS]
         p = latest_photo()
         photo = None
@@ -705,6 +765,7 @@ class Handler(BaseHTTPRequestHandler):
             "terkumpul": lcd["terkumpul"],
             "admin": admin_snapshot(),
             "isi_brankas": vault,
+            "isi_koin": coin_vault,
             "photo": photo,
             "money": money,
         }

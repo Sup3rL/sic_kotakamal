@@ -41,7 +41,7 @@ SERVER_DEFAULT = "http://127.0.0.1:8000"   # bukan "localhost": di Windows itu d
 
 KATEGORI = ["Operasional masjid", "Listrik & air", "Kebersihan", "Kegiatan & kajian", "Santunan & sosial",
             "Perbaikan & pembangunan"]
-DIHITUNG = ("ok", "manual")   # status di log.txt yang masuk total: terdeteksi yakin, atau dicek manual pengurus
+DIHITUNG = ("ok", "manual", "koin")   # status di log.txt yang masuk total: foto yakin, dicek manual, koin CH-926
 
 FEATURES = ["mean_x", "mean_y", "mean_z", "std_x", "std_y", "std_z",
             "acc_max", "acc_min", "gyro_max", "gyro_mean"]
@@ -496,6 +496,7 @@ def snapshot_live(server: str, bagian: str = "semua") -> dict:
         "terkumpul": d.get("terkumpul", 0),
         "admin": d.get("admin") or {},
         "isi_brankas": (d.get("isi_brankas") or {}).get("persen"),
+        "isi_koin": (d.get("isi_koin") or {}).get("persen"),
         "money": money, "foto": foto,
         "mpu": mpu, "donasi": donasi, "log": log,
         "model_aktif": d.get("mpu_enabled", True),
@@ -610,6 +611,8 @@ def umpan_aktivitas(snap: dict, batas: int = 8) -> list[dict]:
             continue
         if r.status == "ok":
             item.append({"waktu": r.waktu, "warna": HIJAU, "teks": f"Infak masuk {format_rp(r.nominal)}", "sub": ""})
+        elif r.status == "koin":
+            item.append({"waktu": r.waktu, "warna": HIJAU, "teks": f"Infak masuk {format_rp(r.nominal)}", "sub": "koin"})
         elif r.status == "manual":
             item.append({"waktu": r.waktu, "warna": HIJAU, "teks": f"Infak masuk {format_rp(r.nominal)}",
                          "sub": "nominal dicek manual"})
@@ -682,8 +685,7 @@ def kartu_status(snap: dict):
                 f'<div class="s">{s}</div>{bacaan}</div>', unsafe_allow_html=True)
 
 
-def kartu_isi(snap: dict):
-    isi = snap.get("isi_brankas")
+def _tabung_isi(nama: str, isi: int | None) -> str:
     if isi is None:
         tabung, v, ket = "", "–", "belum diukur sensor jarak"
     else:
@@ -691,9 +693,15 @@ def kartu_isi(snap: dict):
         tabung = f'<div style="height:{isi}%;background:{warna}"></div>'
         v = f"{isi}%"
         ket = "penuh, segera kosongkan" if isi >= 90 else ("hampir penuh" if isi >= 70 else "masih lega")
-    st.markdown(f'<div class="kartu"><div class="isi"><div class="tabung">{tabung}</div><div>'
-                f'<div class="k">Isi kotak amal</div><div class="v" style="color:{HIJAU_TUA}">{v}</div>'
-                f'<div class="s">{ket}</div></div></div></div>', unsafe_allow_html=True)
+    return (f'<div class="isi" style="flex:1 1 150px"><div class="tabung">{tabung}</div><div>'
+            f'<div class="k">{nama}</div><div class="v" style="color:{HIJAU_TUA}">{v}</div>'
+            f'<div class="s">{ket}</div></div></div>')
+
+
+def kartu_isi(snap: dict):
+    st.markdown('<div class="kartu"><div style="display:flex;flex-wrap:wrap;gap:1rem">'
+                f'{_tabung_isi("Isi uang kertas", snap.get("isi_brankas"))}{_tabung_isi("Isi koin", snap.get("isi_koin"))}'
+                '</div></div>', unsafe_allow_html=True)
 
 
 def ringkasan_kategori(df: pd.DataFrame, per_kategori: int = 3) -> str:
