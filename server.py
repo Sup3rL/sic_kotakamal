@@ -74,8 +74,8 @@ NAMA_FOTO = re.compile(r"^\d{8}_\d{6}_\d{3}$")   # nama file dari /capture, mis.
 STOP_VALID_S = 30   # perintah "hentikan alarm" hangus kalau ESP32 tidak mengambilnya dalam 30 detik
 LCD_CAM = "top"   # hanya kamera ini yang dihitung (kalau nanti ada "side", donasi tidak terhitung dobel)
 # Model uang kertas saja (7 kelas k1000..k100000); koin dibaca CH-926, masuk lewat POST /coin.
-# uang_kertas_kotak_v2 = uang_kertas_v2 yang di-fine-tune dengan ±285 foto ESP32-CAM dari kotak sendiri.
-MONEY_MODEL = HERE / "ai" / "money" / "models" / "uang_kertas_kotak_v2.onnx"
+# uang_kertas_kotak_v3 = dilatih lagi dengan 413 foto primer dari kotak (photos/top); v2 disimpan sebagai cadangan.
+MONEY_MODEL = HERE / "ai" / "money" / "models" / "uang_kertas_kotak_v3.onnx"
 
 _lock = threading.Lock()
 _mpu_lock = threading.Lock()
