@@ -49,6 +49,7 @@
  *   b = buzzer test    l = MOSFET/LED on/off          i = IR state
  *   v = both VL53 live on/off                        m = MPU live on/off
  *   f = [FEAT] rows (1/s, for scikit-learn)          r = [RAW] rows (50/s, for Edge Impulse)
+ *   n = I2C wiring test: bus with the coin VL53 held off, then switched on
  *   t = LCD test (shows a fake "Rp10.000" thank-you screen)
  *   w = open the Wi-Fi setup page (or hold the BOOT button 3 s)      x = forget the saved Wi-Fi
  *   a number (e.g. 150) = move the tray servo there.
@@ -100,6 +101,7 @@ const int PIN_MOSFET     = 18;
 const int PIN_TRIGGER    = 16;
 const int PIN_SERVO      = 17;
 const int PIN_COIN       = 27;               // CH-926 COIN (pulse) output
+const int PIN_SDA = 21, PIN_SCL = 22;        // I2C bus shared by MPU6050, both VL53L0X and the LCD
 const int PIN_XSHUT_COIN = 25;               // XSHUT of the coin-storage VL53L0X
 
 // The D4184 MOSFET module switches ON when its input is HIGH, so keep this false. Only if your LED is ON
@@ -398,6 +400,37 @@ void vaultBegin() {
   delay(10);
   coinVault.tof = VL53L0X();
   vaultStart(coinVault);
+}
+
+// Serial command n. A healthy idle bus has SDA and SCL both HIGH; a line that stays LOW is held down by
+// a short, a swapped wire, or a module without power (it drags the bus down through its own chip).
+bool i2cTestStep(const char* what) {
+  Wire.end();
+  pinMode(PIN_SDA, INPUT); pinMode(PIN_SCL, INPUT);
+  delay(5);
+  bool sda = digitalRead(PIN_SDA), scl = digitalRead(PIN_SCL);
+  Wire.begin(PIN_SDA, PIN_SCL);
+  Serial.printf("[I2C]    %s: SDA %s, SCL %s", what, sda ? "HIGH" : "LOW (STUCK)", scl ? "HIGH" : "LOW (STUCK)");
+  if (sda && scl) {                          // scanning a stuck bus only gives slow timeouts
+    Serial.print(", found:");
+    for (uint8_t a = 0x08; a < 0x78; a++) if (i2cPresent(a)) Serial.printf(" 0x%02X", a);
+  }
+  Serial.println();
+  return sda && scl;
+}
+
+void i2cTest() {
+  pinMode(PIN_XSHUT_COIN, OUTPUT_OPEN_DRAIN);
+  digitalWrite(PIN_XSHUT_COIN, LOW);
+  delay(10);
+  bool offOk = i2cTestStep("coin VL53 held OFF");
+  digitalWrite(PIN_XSHUT_COIN, HIGH);
+  delay(10);
+  bool onOk = i2cTestStep("coin VL53 ON      ");
+  Serial.println("[I2C]    expected: 0x68 MPU, 0x30 VL uang, 0x29 VL koin (only when ON), 0x27/0x3F LCD");
+  if (!offOk) Serial.println("[I2C]    bus stuck even with the coin VL53 off: check its VIN, GND, and SDA/SCL wires");
+  else if (!onOk) Serial.println("[I2C]    bus stuck only when the coin VL53 is on: that sensor board is probably faulty");
+  vaultBegin();
 }
 
 int readVaultMm(const Vault& v) {            // newest reading, or -1 if none in the last second
@@ -891,7 +924,7 @@ void selfCheck(bool atBoot) {
   else if (WiFi.status() == WL_CONNECTED)
     Serial.printf("[WIFI]   OK, IP %s, server %s, last seq %ld\n", WiFi.localIP().toString().c_str(), serverUrl, lastSeq);
   else Serial.printf("[WIFI]   not connected yet (2.4 GHz only). Type w to set it from a phone\n");
-  Serial.println("Commands: s c p d g b l i v m f r t w x, or a number = tray servo angle");
+  Serial.println("Commands: s n c p d g b l i v m f r t w x, or a number = tray servo angle");
   Serial.println("================================");
 }
 
@@ -908,6 +941,7 @@ void serialCommands() {
   c = Serial.read();
   bool idle = state == IDLE;
   if (c == 's') selfCheck(false);
+  if (c == 'n' && idle) i2cTest();
   if (c == 'c' && idle) startCycle("manual cycle (c)");
   if (c == 'p') triggerCamera();
   if (c == 'd' && idle) {                   // tilt the tray once (slot closes while tilting)
@@ -959,7 +993,7 @@ void setup() {
   pinMode(PIN_IR, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(PIN_IR), onIr, FALLING);
 
-  Wire.begin(21, 22);
+  Wire.begin(PIN_SDA, PIN_SCL);
   tray.setPeriodHertz(50);
   tray.attach(PIN_SERVO, 500, 2400);
   tray.write(TRAY_FLAT);

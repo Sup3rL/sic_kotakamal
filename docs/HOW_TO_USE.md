@@ -309,6 +309,7 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
 - Uji LCD tanpa uang: ketik `t` di Serial Monitor ESP32 main (115200 baud).
 - Perintah Serial Monitor lain di `esp32_main.ino` untuk cek/kalibrasi hardware:
   - `s` — self-check (MPU6050, VL53L0X, IR, LCD, Wi-Fi)
+  - `n` — uji kabel I2C: status SDA/SCL dan alamat yang ditemukan, dengan VL53L0X koin mati lalu menyala
   - `c` — jalankan satu siklus donasi lengkap
   - `p` — kirim trigger foto ke ESP32-CAM
   - `d` / `g` — miringkan nampan servo sekali / toggle servo penutup lubang (GPIO 13)
