@@ -1,7 +1,11 @@
 """Train and evaluate the MPU6050 motion model using the cleaned feature CSVs.
 
 Run from the repository root:
-    python ai/mpu6050/train.py
+    python ai/mpu6050/train.py                           # 50 pohon, kedalaman 10 (muat di ESP32)
+    python ai/mpu6050/train.py --pohon 500 --kedalaman 0 # model besar lama (hanya untuk server)
+
+Selain model .joblib (dipakai server.py), script ini juga membuat firmware/esp32_main/mpu_model.h
+supaya ESP32 bisa menebak gerakan sendiri tanpa server (lihat ekspor_esp32.py).
 
 Only data_bersih/<Label>.csv is used. The data_bersih/raw files are 50 Hz
 sensor samples and are intentionally not used by this feature-based model.
@@ -92,9 +96,12 @@ def load_dataset(data_dir: Path):
     return X, y, groups, rows_per_class
 
 
-def make_model():
+def make_model(pohon: int = 50, kedalaman: int | None = 10):
+    """50 pohon x kedalaman 10: akurasi hampir sama dengan 500 pohon (selisih <0,5 poin pada data ini)
+    tetapi sekitar 10x lebih kecil, jadi muat di flash ESP32."""
     return RandomForestClassifier(
-        n_estimators=500,
+        n_estimators=pohon,
+        max_depth=kedalaman,
         max_features="sqrt",
         class_weight="balanced_subsample",
         random_state=42,
@@ -107,7 +114,13 @@ def main():
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA)
     parser.add_argument("--model-out", type=Path, default=DEFAULT_MODEL)
     parser.add_argument("--report-out", type=Path, default=DEFAULT_REPORT)
+    parser.add_argument("--pohon", type=int, default=50, help="jumlah pohon (default 50)")
+    parser.add_argument("--kedalaman", type=int, default=10, help="kedalaman maks pohon, 0 = bebas (default 10)")
+    parser.add_argument("--header-out", type=Path, default=ROOT / "firmware" / "esp32_main" / "mpu_model.h",
+                        help="header C untuk ESP32")
+    parser.add_argument("--tanpa-header", action="store_true", help="jangan buat header ESP32")
     args = parser.parse_args()
+    kedalaman = args.kedalaman or None
 
     X, y, groups, rows_per_class = load_dataset(args.data_dir)
     splitter = StratifiedGroupKFold(n_splits=3, shuffle=True, random_state=42)
@@ -115,7 +128,7 @@ def main():
     folds = []
 
     for fold, (train_idx, test_idx) in enumerate(splitter.split(X, y, groups), start=1):
-        model = make_model()
+        model = make_model(args.pohon, kedalaman)
         X_train = [X[i] for i in train_idx]
         y_train = [y[i] for i in train_idx]
         X_test = [X[i] for i in test_idx]
@@ -151,6 +164,8 @@ def main():
     created_at = datetime.now(timezone.utc).isoformat()
     report = {
         "model": "RandomForestClassifier",
+        "n_estimators": args.pohon,
+        "max_depth": kedalaman,
         "dataset": str(args.data_dir.resolve()),
         "validation": "3-fold StratifiedGroupKFold grouped by recording session",
         "features": FEATURES,
@@ -169,7 +184,7 @@ def main():
     }
 
     # Final deployable model uses every cleaned row after grouped CV evaluation.
-    final_model = make_model()
+    final_model = make_model(args.pohon, kedalaman)
     final_model.fit(X, y)
     bundle = {
         "model": final_model,
@@ -203,6 +218,14 @@ def main():
         print("  " + " ".join(f"{value:4d}" for value in row))
     print(f"Model siap pakai: {args.model_out}")
     print(f"Laporan evaluasi: {args.report_out}")
+    if not args.tanpa_header:
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from ekspor_esp32 import ekspor
+        header, info = ekspor(bundle)
+        args.header_out.parent.mkdir(parents=True, exist_ok=True)
+        args.header_out.write_text(header, encoding="utf-8")
+        print(f"Header ESP32    : {args.header_out} ({info['pohon']} pohon, ±{info['kb']:.1f} KB tabel)")
 
 
 if __name__ == "__main__":

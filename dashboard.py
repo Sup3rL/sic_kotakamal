@@ -77,6 +77,15 @@ st.set_page_config(page_title=NAMA_KOTAK, page_icon=":material/mosque:", layout=
                    initial_sidebar_state="collapsed")
 
 
+def pasang_css(css: str) -> None:
+    """Sisipkan CSS ke halaman. Streamlit versi baru membuang <style> di st.markdown, jadi pakai st.html
+    (CSS dari st.html berlaku untuk seluruh halaman dan tidak memakan tempat). Versi lama: st.markdown."""
+    if hasattr(st, "html"):
+        st.html(css)
+    else:
+        st.markdown(css, unsafe_allow_html=True)
+
+
 # ---------------------------------------------------------------- gambar latar
 def _data_uri(svg: str) -> str:
     return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
@@ -184,7 +193,7 @@ def latar_banner() -> str:
             f"url('{_ilustrasi_masjid()}') right bottom/auto 100% no-repeat, {ZAMRUD}")
 
 
-st.markdown(f"""
+pasang_css(f"""
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Reem+Kufi:wght@400;500;600;700&family=Readex+Pro:wght@300;400;500;600&display=swap');
   .stApp {{ background: {latar_halaman()}; }}
@@ -242,7 +251,7 @@ st.markdown(f"""
   .kategori li + li {{ margin-top: .35rem; }}
   .kosong-ragu {{ color: {TEKS_PUDAR}; font-size: .9rem; padding: .9rem 1.1rem; border-radius: 12px;
                   border: 1px dashed rgba(31,122,85,.3); background: rgba(255,255,255,.5); }}
-  .hero .minus {{ color: #F3B4A8; }}
+  .hero .minus, .hero .total.minus {{ color: #F3B4A8; }}
   .judul-kartu {{ font-family: {FONT_JUDUL}; font-weight: 600; font-size: 1.05rem; color: {HIJAU_TUA}; }}
 
   .umpan {{ list-style: none; padding: 0; margin: .2rem 0 0; }}
@@ -256,7 +265,7 @@ st.markdown(f"""
 
   div[data-testid="stMetricValue"] {{ font-family: {FONT_JUDUL} !important; font-weight: 600; color: {HIJAU_TUA}; }}
 </style>
-""", unsafe_allow_html=True)
+""")
 
 
 # ---------------------------------------------------------------- utilitas
@@ -631,7 +640,8 @@ def umpan_aktivitas(snap: dict, batas: int = 8) -> list[dict]:
 
 
 def hero_uang(snap: dict, ragu: int = 0):
-    """Sorotan utama: total infak di kotak, di atas ilustrasi masjid. ragu = foto yang belum dicek pengurus."""
+    """Sorotan utama: sisa saldo infak (total infak dikurangi pengeluaran), di atas ilustrasi masjid.
+    Baris kecil: total infak terkumpul, yang sudah dialokasikan, dan infak hari ini. ragu = foto belum dicek."""
     don = snap["donasi"]
     ok = don[don["status"].isin(DIHITUNG)] if not don.empty else don
     hari_ini = ok[ok["waktu"].dt.date == date.today()] if not ok.empty else ok
@@ -639,18 +649,19 @@ def hero_uang(snap: dict, ragu: int = 0):
     sejak = f" sejak {reset.day} {BULAN[reset.month - 1]} {reset.year}" if reset else ""
     jumlah = int(hari_ini["nominal"].sum()) if not hari_ini.empty else 0
     cek = (f' <span class="cek">{ragu} infak belum terbaca, cek fotonya di bawah.</span>' if ragu else "")
-    angka = format_rp(snap["terkumpul"]).replace("Rp", "")
+    terkumpul = int(snap["terkumpul"])
     keluar = int(baca_pengeluaran()["nominal"].sum())
-    saldo = int(snap["terkumpul"]) - keluar
-    alokasi = (f'<br>Sudah dialokasikan {format_rp(keluar)}, sisa saldo '
-               f'<b{" class=minus" if saldo < 0 else ""}>{"-" if saldo < 0 else ""}{format_rp(abs(saldo))}</b>.'
-               if keluar else "")
+    saldo = terkumpul - keluar
+    angka = ("-" if saldo < 0 else "") + format_rp(abs(saldo)).replace("Rp", "")
+    alokasi = (f', sudah dialokasikan <b>{format_rp(keluar)}</b>.' if keluar
+               else ', belum ada yang dialokasikan.')
     st.markdown(
         f'<div class="hero" style="background:{latar_banner()}">'
         f'<div><div class="nama">{html.escape(NAMA_KOTAK)}</div><div class="tgl">{tanggal_id(date.today())}</div></div>'
-        f'<div><div class="label">Infak terkumpul{sejak}</div>'
-        f'<div class="total"><small>Rp</small>{angka}</div>'
-        f'<div class="ket">Hari ini <b>{format_rp(jumlah)}</b> dari {len(hari_ini)} kali infak.{cek}{alokasi}</div></div></div>',
+        f'<div><div class="label">Sisa saldo infak</div>'
+        f'<div class="total{" minus" if saldo < 0 else ""}"><small>Rp</small>{angka}</div>'
+        f'<div class="ket">Total infak terkumpul{sejak} <b>{format_rp(terkumpul)}</b>{alokasi}<br>'
+        f'Hari ini <b>{format_rp(jumlah)}</b> dari {len(hari_ini)} kali infak.{cek}</div></div></div>',
         unsafe_allow_html=True)
 
 
