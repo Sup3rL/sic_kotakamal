@@ -309,11 +309,13 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
 - Uji LCD tanpa uang: ketik `t` di Serial Monitor ESP32 main (115200 baud).
 - Perintah Serial Monitor lain di `esp32_main.ino` untuk cek/kalibrasi hardware:
   - `s` — self-check (MPU6050, VL53L0X, IR, LCD, Wi-Fi)
+  - `n` — uji kabel I2C: status SDA/SCL dan alamat yang ditemukan, dengan kedua VL53L0X mati, lalu menyala satu per satu
   - `c` — jalankan satu siklus donasi lengkap
   - `p` — kirim trigger foto ke ESP32-CAM
   - `d` / `g` — miringkan nampan servo sekali / toggle servo penutup lubang (GPIO 13)
   - `b` / `l` — uji buzzer (GPIO 4) / nyala-matikan MOSFET LED
   - `i` / `v` / `m` — cek IR / toggle live kedua VL53L0X / toggle live MPU6050
+  - `k` — mulai/akhiri uji koin CH-926 (lihat bagian Koin di bawah)
   - angka (mis. `150`) — gerakkan servo nampan (`GPIO 17`) ke sudut tertentu
   - `w` / `x` — buka portal Wi-Fi / hapus Wi-Fi yang tersimpan dari HP
   - `f` / `r` — toggle stream `[FEAT]` / `[RAW]` (dipakai otomatis oleh `scripts/record.py`)
@@ -322,11 +324,12 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
 
 | Kabel | Ke |
 |---|---|
-| VL53L0X uang kertas: VIN, GND, SDA, SCL | 3V3, GND, GPIO 21, GPIO 22 (XSHUT dibiarkan kosong) |
+| VL53L0X uang kertas: VIN, GND, SDA, SCL | 3V3, GND, GPIO 21, GPIO 22 |
+| VL53L0X uang kertas: **XSHUT** | **GPIO 26** (wajib) |
 | VL53L0X koin: VIN, GND, SDA, SCL | 3V3, GND, GPIO 21, GPIO 22 |
 | VL53L0X koin: **XSHUT** | **GPIO 25** (wajib, karena alamat awal kedua sensor sama-sama `0x29`) |
 | CH-926: DC12V, GND | adaptor 12V; GND-nya disatukan dengan GND ESP32 |
-| CH-926: COIN | GPIO 27 (saklar CH-926 di posisi NO) |
+| CH-926: COIN | GPIO 27 (saklar CH-926 di posisi NO; kalau dipindah ke NC, ubah `COIN_ACTIVE_LOW` jadi `false`) |
 
 - Sebelum menyambung COIN ke ESP32, ukur tegangannya terhadap GND saat CH-926 menyala. Lebih dari 3,3 V: jangan
   disambung langsung, pakai optocoupler atau level shifter.
@@ -334,6 +337,10 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
   Setiap koin tercetak di Serial Monitor, mis. `[COIN]   5 pulses -> Rp500`.
 - Koin dikirim ke `POST /coin` dan langsung masuk total. Saat Wi-Fi/server mati, koin antre di ESP32 (hilang kalau
   ESP32 restart). Pulsa yang tidak ada di tabel tidak masuk total, hanya dicatat di aktivitas terakhir.
+- Uji modul koin: ketik `k`, masukkan koin satu per satu, lalu ketik `k` lagi untuk rekap jumlah per nominal.
+  Tiap koin menampilkan jumlah pulsa, lebar pulsa, dan jeda terpanjang; pulsa yang diabaikan dan kabel yang macet
+  aktif juga dilaporkan. Selama mode ini koin **tidak** dikirim ke server dan tidak masuk total. Mode mati sendiri
+  setelah 5 menit tanpa koin.
 - Kalibrasi tempat koin: ketik `v`, baca jarak saat kosong dan saat penuh, isi `COIN_EMPTY_MM` / `COIN_FULL_MM`.
 
 ---

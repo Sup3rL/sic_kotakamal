@@ -35,10 +35,11 @@
  *   Trigger to ESP32-CAM  -> GPIO 16 -> IO13 on the camera (plus a shared GND)
  *   Servo MG996R signal   -> GPIO 17   (servo power from the 5V 3A rail, NOT from the ESP32)
  *   MPU6050               -> SDA 21 / SCL 22 (3V3, GND)
- *   VL53L0X #1 banknotes  -> SDA 21 / SCL 22 (3V3, GND), XSHUT not connected
- *   VL53L0X #2 coins      -> SDA 21 / SCL 22 (3V3, GND), XSHUT -> GPIO 25 (required: both sensors
- *                           start at address 0x29, this wire lets the ESP32 wake them one by one)
- *   CH-926 COIN (pulse)   -> GPIO 27   (CH-926 power: its own 12V; its GND joined to the ESP32 GND)
+ *   VL53L0X #1 banknotes  -> SDA 21 / SCL 22 (3V3, GND), XSHUT -> GPIO 26
+ *   VL53L0X #2 coins      -> SDA 21 / SCL 22 (3V3, GND), XSHUT -> GPIO 25
+ *                           (both XSHUT wires are required: both sensors start at address 0x29, so the
+ *                           ESP32 wakes them one by one and gives each its own address)
+ *   CH-926 COIN (pulse)   -> GPIO 27   (CH-926 switch on NO; power: its own 12V; its GND joined to the ESP32 GND)
  *   LCD 16x2 + I2C backpack (PCF8574) -> same SDA 21 / SCL 22, VCC 5V, GND
  *                           (address 0x27 or 0x3F is found automatically; turn the blue
  *                            potentiometer on the back if the screen is blank or shows only blocks)
@@ -49,6 +50,8 @@
  *   b = buzzer test    l = MOSFET/LED on/off          i = IR state
  *   v = both VL53 live on/off                        m = MPU live on/off
  *   f = [FEAT] rows (1/s, for scikit-learn)          r = [RAW] rows (50/s, for Edge Impulse)
+ *   n = I2C wiring test: bus with both VL53 off, then only banknotes on, then only coins on
+ *   k = coin test on/off: pulse details per coin + a tally; test coins are NOT sent to server.py
  *   t = LCD test (shows a fake "Rp10.000" thank-you screen)
  *   w = open the Wi-Fi setup page (or hold the BOOT button 3 s)      x = forget the saved Wi-Fi
  *   a number (e.g. 150) = move the tray servo there.
@@ -76,11 +79,13 @@
 enum State { IDLE, COLLECTING, CAPTURING, CLOSING, DUMPING, RETURNING };
 enum MpuAlarm { ALARM_NONE, ALARM_SHAKE, ALARM_LIFT, ALARM_TIP };
 struct Coin { int pulses; long value; const char* name; };
+struct CoinRec { int pulses; unsigned long wMin, wMax, gapMax; };   // one coin + its pulse timing (ms)
 struct CoinEvent { uint32_t id; int pulses; long value; };
 const int VAULT_N = 3;                       // median of the last 3 readings
 struct Vault {                               // one storage compartment with its own VL53L0X
   const char* name;
   uint8_t addr;                              // I2C address after vaultBegin()
+  int xshut;                                 // GPIO on the sensor's XSHUT pin
   int emptyMm, fullMm;
   VL53L0X tof;
   bool ok = false;
@@ -89,7 +94,7 @@ struct Vault {                               // one storage compartment with its
   int buf[VAULT_N];
   int count = 0, pos = 0;
   int pct = -1;                              // -1 = not measured yet
-  Vault(const char* n, uint8_t a, int e, int f) : name(n), addr(a), emptyMm(e), fullMm(f) {}
+  Vault(const char* n, uint8_t a, int x, int e, int f) : name(n), addr(a), xshut(x), emptyMm(e), fullMm(f) {}
 };
 
 // ---------- Pins ----------
@@ -100,7 +105,9 @@ const int PIN_MOSFET     = 18;
 const int PIN_TRIGGER    = 16;
 const int PIN_SERVO      = 17;
 const int PIN_COIN       = 27;               // CH-926 COIN (pulse) output
+const int PIN_SDA = 21, PIN_SCL = 22;        // I2C bus shared by MPU6050, both VL53L0X and the LCD
 const int PIN_XSHUT_COIN = 25;               // XSHUT of the coin-storage VL53L0X
+const int PIN_XSHUT_NOTE = 26;               // XSHUT of the banknote-storage VL53L0X
 
 // The D4184 MOSFET module switches ON when its input is HIGH, so keep this false. Only if your LED is ON
 // when it should be OFF (and the other way round), change this to true.
@@ -134,18 +141,20 @@ const Coin COINS[] = {
   { 6,  500,  "Rp500 gold" },
   { 10, 1000, "Rp1.000" },
 };
-const bool COIN_ACTIVE_LOW = true;          // CH-926 switch on NO: line rests HIGH, each pulse pulls it LOW
+const bool COIN_ACTIVE_LOW = true;          // CH-926 switch on NO: line rests HIGH, each pulse pulls it LOW (NC = false)
 const unsigned long COIN_PULSE_MIN_MS = 10; // shorter = electrical noise (servo), not a pulse
 const unsigned long COIN_PULSE_MAX_MS = 250;// longer = wire fault or the CH-926 losing power
 const unsigned long COIN_GAP_MS       = 300;// no new pulse for this long = that coin is complete
 const unsigned long COIN_LCD_MS       = 5000;// coins within this time are added up on the LCD
+const unsigned long COIN_TEST_IDLE_MS = 300000;// coin test (k) switches itself off after this long without a coin
 const float MPU_CONF_MIN = 0.65f;           // minimum AI confidence to trigger alarm
 const uint8_t MPU_CONFIRM_COUNT = 2;        // consecutive windows needed to confirm/clear alarm
 const unsigned long ALARM_STALE_MS = 10000; // silence alarm if server stops responding
 
 Servo tray, slotServo;
-Vault noteVault("uang", 0x30, NOTE_EMPTY_MM, NOTE_FULL_MM);   // moved from 0x29 to 0x30 at boot
-Vault coinVault("koin", 0x29, COIN_EMPTY_MM, COIN_FULL_MM);   // keeps the default address
+// Both sensors wake up at 0x29 and are moved to these addresses at boot.
+Vault noteVault("uang", 0x30, PIN_XSHUT_NOTE, NOTE_EMPTY_MM, NOTE_FULL_MM);
+Vault coinVault("koin", 0x31, PIN_XSHUT_COIN, COIN_EMPTY_MM, COIN_FULL_MM);
 bool hasMpu = false;
 bool vlLive = false, mpuLive = false, featSerial = false, rawSerial = false;
 bool slotClosed = false;
@@ -165,15 +174,24 @@ bool takeIrHit() {
 // Pulses are grouped per coin inside the interrupt, because loop() can stall for a second or so in an
 // HTTP call: grouping there would merge two coins into one.
 const uint8_t COIN_RING = 16;
-volatile int coinRing[COIN_RING];
+volatile CoinRec coinRing[COIN_RING];
 volatile uint8_t coinHead = 0, coinTail = 0;
 volatile int coinPulses = 0;                 // pulses of the coin being received
 volatile bool coinLow = false;               // inside a pulse right now
 volatile unsigned long coinStart = 0, coinLastEnd = 0;
+volatile unsigned long coinWMin = 0, coinWMax = 0, coinGapMax = 0;   // timing of the coin being received
+volatile unsigned long coinShort = 0, coinLong = 0, coinBadWidth = 0; // ignored pulses, shown by the coin test
+bool coinTest = false;                       // k: print details, send nothing to server.py
 
 void IRAM_ATTR coinFlush() {
   uint8_t next = (coinHead + 1) % COIN_RING;
-  if (next != coinTail) { coinRing[coinHead] = coinPulses; coinHead = next; }
+  if (next != coinTail) {
+    coinRing[coinHead].pulses = coinPulses;
+    coinRing[coinHead].wMin = coinWMin;
+    coinRing[coinHead].wMax = coinWMax;
+    coinRing[coinHead].gapMax = coinGapMax;
+    coinHead = next;
+  }
   coinPulses = 0;
 }
 
@@ -186,20 +204,36 @@ void IRAM_ATTR onCoin() {
   } else if (!active && coinLow) {
     coinLow = false;
     unsigned long width = t - coinStart;
-    if (width < COIN_PULSE_MIN_MS || width > COIN_PULSE_MAX_MS) return;
+    if (width < COIN_PULSE_MIN_MS) { coinShort = coinShort + 1; coinBadWidth = width; return; }
+    if (width > COIN_PULSE_MAX_MS) { coinLong = coinLong + 1; coinBadWidth = width; return; }
     if (coinPulses > 0 && coinStart - coinLastEnd >= COIN_GAP_MS) coinFlush();   // previous coin was complete
+    if (coinPulses == 0) {
+      coinWMin = coinWMax = width;
+      coinGapMax = 0;
+    } else {
+      if (width < coinWMin) coinWMin = width;
+      if (width > coinWMax) coinWMax = width;
+      if (coinStart - coinLastEnd > coinGapMax) coinGapMax = coinStart - coinLastEnd;
+    }
     coinPulses = coinPulses + 1;
     coinLastEnd = t;
   }
 }
 
-int takeCoin() {                             // pulse count of the next complete coin, or 0
-  int n = 0;
+bool takeCoin(CoinRec& c) {                  // next complete coin, or false if there is none
+  bool got = false;
   noInterrupts();
   if (coinPulses > 0 && !coinLow && millis() - coinLastEnd >= COIN_GAP_MS) coinFlush();
-  if (coinTail != coinHead) { n = coinRing[coinTail]; coinTail = (coinTail + 1) % COIN_RING; }
+  if (coinTail != coinHead) {
+    c.pulses = coinRing[coinTail].pulses;
+    c.wMin = coinRing[coinTail].wMin;
+    c.wMax = coinRing[coinTail].wMax;
+    c.gapMax = coinRing[coinTail].gapMax;
+    coinTail = (coinTail + 1) % COIN_RING;
+    got = true;
+  }
   interrupts();
-  return n;
+  return got;
 }
 
 // ---------- MOSFET ----------
@@ -372,11 +406,18 @@ bool i2cPresent(uint8_t addr) { Wire.beginTransmission(addr); return Wire.endTra
 // reading when one is ready, so it never blocks the loop (MPU 50 Hz sampling stays smooth).
 const int VL_PERIOD_MS = 100;
 
+void vaultOff(const Vault& v) { pinMode(v.xshut, OUTPUT); digitalWrite(v.xshut, LOW); }
+void vaultOn(const Vault& v)  { pinMode(v.xshut, INPUT); delay(20); }   // the sensor board pulls XSHUT high
+
+// Call with this sensor off and no other sensor at 0x29.
 bool vaultStart(Vault& v) {
   v.ok = false;
-  if (!i2cPresent(v.addr)) return false;
+  v.lastMm = -1;
+  v.tof = VL53L0X();                                     // library object back to 0x29
+  vaultOn(v);
   v.tof.setTimeout(500);
-  if (!v.tof.init()) return false;
+  if (!v.tof.init()) { vaultOff(v); return false; }      // keep a failed sensor off the bus
+  v.tof.setAddress(v.addr);
   v.tof.setTimeout(150);
   v.tof.startContinuous(VL_PERIOD_MS);
   int mm = v.tof.readRangeContinuousMillimeters();       // wait for the first reading (~0.1 s)
@@ -384,20 +425,50 @@ bool vaultStart(Vault& v) {
   return v.ok = true;
 }
 
-// Both sensors wake up at 0x29. Hold the coin sensor off (XSHUT low), move the banknote sensor to 0x30,
-// then wake the coin sensor at 0x29. After a reset without power loss the banknote sensor is still at
-// 0x30: setAddress() then writes to nobody and only updates the library, which is what we need.
+// Switch both sensors off (this also resets their address to 0x29), then wake them one at a time and
+// give each its own address. Works the same after a power-up, a reset button press or a new upload.
 void vaultBegin() {
-  pinMode(PIN_XSHUT_COIN, OUTPUT_OPEN_DRAIN);            // never drives 3V3 into the sensor's XSHUT
-  digitalWrite(PIN_XSHUT_COIN, LOW);
-  delay(10);
-  noteVault.tof = VL53L0X();                             // library object back to 0x29
-  noteVault.tof.setAddress(noteVault.addr);
+  vaultOff(noteVault);
+  vaultOff(coinVault);
+  delay(20);
   vaultStart(noteVault);
-  digitalWrite(PIN_XSHUT_COIN, HIGH);                    // released: pulled up on the sensor board
-  delay(10);
-  coinVault.tof = VL53L0X();
   vaultStart(coinVault);
+}
+
+// Serial command n. A healthy idle bus has SDA and SCL both HIGH; a line that stays LOW is held down by
+// a short, a swapped wire, or a module without power (it drags the bus down through its own chip).
+bool i2cTestStep(const char* what) {
+  Wire.end();
+  pinMode(PIN_SDA, INPUT); pinMode(PIN_SCL, INPUT);
+  delay(5);
+  bool sda = digitalRead(PIN_SDA), scl = digitalRead(PIN_SCL);
+  Wire.begin(PIN_SDA, PIN_SCL);
+  Serial.printf("[I2C]    %s: SDA %s, SCL %s", what, sda ? "HIGH" : "LOW (STUCK)", scl ? "HIGH" : "LOW (STUCK)");
+  if (sda && scl) {                          // scanning a stuck bus only gives slow timeouts
+    Serial.print(", found:");
+    for (uint8_t a = 0x08; a < 0x78; a++) if (i2cPresent(a)) Serial.printf(" 0x%02X", a);
+  }
+  Serial.println();
+  return sda && scl;
+}
+
+void i2cTest() {
+  vaultOff(noteVault);
+  vaultOff(coinVault);
+  delay(20);
+  bool offOk = i2cTestStep("both VL53 OFF ");
+  vaultOn(noteVault);
+  bool noteOk = i2cTestStep("only VL uang ON");
+  vaultOff(noteVault);
+  vaultOn(coinVault);
+  bool coinOk = i2cTestStep("only VL koin ON");
+  Serial.println("[I2C]    expected: 0x68 MPU and 0x27/0x3F LCD always; 0x29 only in the two steps with a VL53 ON");
+  if (!offOk) Serial.println("[I2C]    bus stuck even with both VL53 off: check every VIN, GND, and SDA/SCL wire");
+  else {
+    if (!noteOk) Serial.println("[I2C]    bus stuck only when VL uang is on: that sensor board is probably faulty");
+    if (!coinOk) Serial.println("[I2C]    bus stuck only when VL koin is on: that sensor board is probably faulty");
+  }
+  vaultBegin();                              // back to 0x30 (uang) and 0x31 (koin)
 }
 
 int readVaultMm(const Vault& v) {            // newest reading, or -1 if none in the last second
@@ -699,7 +770,7 @@ void coinHttpWorker(void* parameter) {
 }
 
 void coinBegin() {
-  pinMode(PIN_COIN, COIN_ACTIVE_LOW ? INPUT_PULLUP : INPUT_PULLDOWN);
+  pinMode(PIN_COIN, INPUT_PULLUP);           // NO and NC alike: the CH-926 output only pulls to GND
   bootId = esp_random();
   coinQueue = xQueueCreate(64, sizeof(CoinEvent));
   if (!coinQueue || xTaskCreate(coinHttpWorker, "coinHttp", 8192, nullptr, 1, nullptr) != pdPASS)
@@ -707,14 +778,97 @@ void coinBegin() {
   attachInterrupt(digitalPinToInterrupt(PIN_COIN), onCoin, CHANGE);
 }
 
+// ---------- Coin test (k) ----------
+const int COIN_KINDS = sizeof(COINS) / sizeof(COINS[0]);
+unsigned long testCount[COIN_KINDS], testUnknown = 0, testLastCoin = 0;
+unsigned long testShort = 0, testLong = 0;   // ignored-pulse counters when the test started
+
+void coinTestStart() {
+  for (unsigned long& n : testCount) n = 0;
+  testUnknown = 0;
+  testShort = coinShort; testLong = coinLong;
+  testLastCoin = millis();
+  coinTest = true;
+  Serial.println("\n[COINTEST] ON: insert coins one by one. Nothing is sent to server.py. Type k to stop");
+  for (const Coin& c : COINS) Serial.printf("[COINTEST]   expected: %2d pulses = %s\n", c.pulses, c.name);
+  Serial.printf("[COINTEST] line on GPIO %d is %s\n", PIN_COIN,
+                (digitalRead(PIN_COIN) == LOW) == COIN_ACTIVE_LOW ? "ACTIVE" : "idle (OK)");
+}
+
+void coinTestStop() {
+  coinTest = false;
+  unsigned long coins = testUnknown;
+  long total = 0;
+  Serial.println("[COINTEST] ===== RESULT: compare with what you inserted =====");
+  for (int i = 0; i < COIN_KINDS; i++) {
+    coins += testCount[i];
+    total += (long)testCount[i] * COINS[i].value;
+    Serial.printf("[COINTEST]   %-10s x %lu\n", COINS[i].name, testCount[i]);
+  }
+  Serial.printf("[COINTEST]   %-10s x %lu\n", "UNKNOWN", testUnknown);
+  Serial.printf("[COINTEST]   %lu coins, Rp%ld, ignored pulses: %lu too short, %lu too long\n",
+                coins, total, coinShort - testShort, coinLong - testLong);
+  if (coins == 0) Serial.println("[COINTEST]   no coin seen: check the CH-926 12V, shared GND and COIN wire");
+  Serial.println("[COINTEST] OFF: coins count as donations again");
+}
+
+void coinTestCoin(const CoinRec& c, const Coin* hit) {
+  testLastCoin = millis();
+  if (hit) testCount[hit - COINS]++; else testUnknown++;
+  unsigned long coins = testUnknown;
+  long total = 0;
+  for (int i = 0; i < COIN_KINDS; i++) { coins += testCount[i]; total += (long)testCount[i] * COINS[i].value; }
+  if (hit) Serial.printf("\n>>> COIN ACCEPTED: %s   (coin no. %lu, total so far Rp%ld)\n", hit->name, coins, total);
+  else Serial.printf("\n>>> COIN UNKNOWN: %d pulses is not in COINS   (coin no. %lu, total so far Rp%ld)\n", c.pulses, coins, total);
+  Serial.printf("    %d pulses, width %lu-%lu ms (allowed %lu-%lu), longest gap %lu ms (limit %lu)\n",
+                c.pulses, c.wMin, c.wMax, COIN_PULSE_MIN_MS, COIN_PULSE_MAX_MS, c.gapMax, COIN_GAP_MS);
+  if (state == IDLE && !waitResult) lcdShow("TES KOIN", hit ? hit->name : "Tidak dikenal", COIN_LCD_MS);
+}
+
+// Reports what the coin counter ignores: noise pulses and a line that stays active.
+void coinTestTick() {
+  static unsigned long seenShort = 0, seenLong = 0, lastPrint = 0, activeSince = 0;
+  static bool stuckShown = false;
+  if (!coinTest) {
+    seenShort = coinShort; seenLong = coinLong;
+    activeSince = 0; stuckShown = false;
+    return;
+  }
+  unsigned long nowMs = millis();
+  if ((coinShort != seenShort || coinLong != seenLong) && nowMs - lastPrint >= 500) {
+    lastPrint = nowMs;
+    unsigned long s = coinShort, l = coinLong;
+    Serial.printf("[COINTEST] ignored %lu too-short and %lu too-long pulse(s), last one %lu ms\n",
+                  s - seenShort, l - seenLong, coinBadWidth);
+    seenShort = s; seenLong = l;
+  }
+  if ((digitalRead(PIN_COIN) == LOW) != COIN_ACTIVE_LOW) {
+    if (stuckShown) Serial.println("[COINTEST] line is idle again (OK)");
+    activeSince = 0; stuckShown = false;
+  } else if (activeSince == 0) {
+    activeSince = nowMs;
+  } else if (!stuckShown && nowMs - activeSince >= 1000) {
+    stuckShown = true;
+    Serial.printf("[COINTEST] line STUCK ACTIVE: set the CH-926 switch to %s, check its 12V, shared GND and COIN wire\n",
+                  COIN_ACTIVE_LOW ? "NO" : "NC");
+  }
+  if (nowMs - testLastCoin >= COIN_TEST_IDLE_MS) {
+    Serial.println("[COINTEST] no coin for a while, stopping by itself");
+    coinTestStop();
+  }
+}
+
 void coinTick() {
   static uint32_t coinId = 0;
   static long shown = 0;                     // running total on the LCD
   static unsigned long shownUntil = 0;
-  int n = takeCoin();
-  if (n == 0) return;
+  coinTestTick();
+  CoinRec rec;
+  if (!takeCoin(rec)) return;
+  int n = rec.pulses;
   const Coin* hit = nullptr;
   for (const Coin& c : COINS) if (c.pulses == n) hit = &c;
+  if (coinTest) { coinTestCoin(rec, hit); return; }
   if (hit) Serial.printf("[COIN]   %d pulses -> %s\n", n, hit->name);
   else Serial.printf("[COIN]   %d pulses -> UNKNOWN, not added to the total (see COINS)\n", n);
 
@@ -852,6 +1006,7 @@ void lcdTick() {
   if (!lcd || state != IDLE || waitResult || millis() < lcdHoldUntil) return;
   MpuAlarm alarm = getActiveAlarm();
   if (alarm != ALARM_NONE) { lcdShow("PERINGATAN!", "Kotak " + String(alarmName(alarm)), 0); return; }
+  if (coinTest) { lcdShow("TES KOIN", "Masukkan koin", 0); return; }
   if (noteVault.pct >= 90) { lcdShow("KOTAK PENUH", "Hubungi pengurus", 0); return; }
   if (coinVault.pct >= 90) { lcdShow("KOIN PENUH", "Hubungi pengurus", 0); return; }
   if (portalNeedsAttention()) { lcdShow("Atur WiFi di HP", PORTAL_NAME, 0); return; }
@@ -861,18 +1016,19 @@ void lcdTick() {
 // ---------- Self-check ----------
 void selfCheck(bool atBoot) {
   Serial.println("\n========== SELF-CHECK ==========");
-  hasMpu = i2cPresent(MPU) ? (atBoot ? mpuBegin() : true) : false;
+  hasMpu = mpuBegin();                       // always wake it: it sleeps (reads 0) after losing power
   Serial.printf("[MPU]    %s\n", hasMpu ? "OK (I2C 0x68)" : "MISSING: check SDA 21 / SCL 22 / 3V3 / GND");
   for (Vault* v : {&noteVault, &coinVault}) if (v->ok && !i2cPresent(v->addr)) v->ok = false;
   if (atBoot || !noteVault.ok || !coinVault.ok) vaultBegin();
   if (noteVault.ok) reportVault(noteVault);
-  else Serial.println("[VL53]   uang: MISSING. Check SDA 21 / SCL 22 / VIN / GND, then power everything off and on");
+  else Serial.printf("[VL53]   uang: MISSING. Check SDA 21 / SCL 22 / VIN / GND and XSHUT -> GPIO %d, then type n\n",
+                     PIN_XSHUT_NOTE);
   if (coinVault.ok) reportVault(coinVault);
-  else Serial.printf("[VL53]   koin: MISSING. Check SDA 21 / SCL 22 / VIN / GND and XSHUT -> GPIO %d, then power everything off and on\n",
+  else Serial.printf("[VL53]   koin: MISSING. Check SDA 21 / SCL 22 / VIN / GND and XSHUT -> GPIO %d, then type n\n",
                      PIN_XSHUT_COIN);
   Serial.printf("[COIN]   pin %d reads %s, coins waiting to be sent: %u\n", PIN_COIN,
                 (digitalRead(PIN_COIN) == LOW) == COIN_ACTIVE_LOW
-                  ? "ACTIVE  <- WARNING: should be idle. Set the CH-926 switch to NO, check the wire" : "idle (OK)",
+                  ? "ACTIVE  <- WARNING: should be idle. Check the CH-926 NO/NC switch (see COIN_ACTIVE_LOW), 12V, GND and wire" : "idle (OK)",
                 coinQueue ? (unsigned)uxQueueMessagesWaiting(coinQueue) : 0u);
   bool blocked = digitalRead(PIN_IR) == LOW;
   Serial.printf("[IR]     pin %d reads %s, passes counted: %lu%s\n", PIN_IR, blocked ? "BLOCKED" : "clear", irCount,
@@ -891,7 +1047,7 @@ void selfCheck(bool atBoot) {
   else if (WiFi.status() == WL_CONNECTED)
     Serial.printf("[WIFI]   OK, IP %s, server %s, last seq %ld\n", WiFi.localIP().toString().c_str(), serverUrl, lastSeq);
   else Serial.printf("[WIFI]   not connected yet (2.4 GHz only). Type w to set it from a phone\n");
-  Serial.println("Commands: s c p d g b l i v m f r t w x, or a number = tray servo angle");
+  Serial.println("Commands: s n c p d g b l i v m k f r t w x, or a number = tray servo angle");
   Serial.println("================================");
 }
 
@@ -908,6 +1064,7 @@ void serialCommands() {
   c = Serial.read();
   bool idle = state == IDLE;
   if (c == 's') selfCheck(false);
+  if (c == 'n' && idle) i2cTest();
   if (c == 'c' && idle) startCycle("manual cycle (c)");
   if (c == 'p') triggerCamera();
   if (c == 'd' && idle) {                   // tilt the tray once (slot closes while tilting)
@@ -927,6 +1084,7 @@ void serialCommands() {
   if (c == 'm') { mpuLive = !mpuLive; Serial.printf("[MPU]    live %s\n", mpuLive ? "ON" : "OFF"); }
   if (c == 'f') { featSerial = !featSerial; Serial.printf("[FEAT] %s\n", featSerial ? "ON" : "OFF"); }
   if (c == 'r') { rawSerial = !rawSerial; Serial.printf("[RAW] %s\n", rawSerial ? "ON" : "OFF"); }
+  if (c == 'k') { if (coinTest) coinTestStop(); else coinTestStart(); }
   if (c == 't') showThanks("ok", 10000);
   if (c == 'w') portalRequest();
   if (c == 'x' && idle) wifiForget();
@@ -959,7 +1117,7 @@ void setup() {
   pinMode(PIN_IR, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(PIN_IR), onIr, FALLING);
 
-  Wire.begin(21, 22);
+  Wire.begin(PIN_SDA, PIN_SCL);
   tray.setPeriodHertz(50);
   tray.attach(PIN_SERVO, 500, 2400);
   tray.write(TRAY_FLAT);
