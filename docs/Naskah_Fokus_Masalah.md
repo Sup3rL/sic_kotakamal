@@ -1,5 +1,7 @@
 # Naskah Pitch dan PCA: fokus ke masalah
 
+> **Arsip.** Draf lama. Naskah Stage 4 yang terbaru ada di Google Docs tim, dan nama produknya sekarang infaQu.
+
 Draf 31 Desember 2026, dari masukan mentor dan tim: kurangi teknis, perjelas masalahnya, dan tunjukkan kenapa alat kita bisa menyelesaikannya.
 
 **Pesan utama:** Menghitung isi kotak amal masih lama dan bisa salah. Dengan alat ini, uang sudah tercatat sejak dimasukkan.

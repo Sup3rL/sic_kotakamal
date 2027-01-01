@@ -1,12 +1,15 @@
 # Laporan Pemodelan & Evaluasi AI Gerakan MPU6050 (Scikit-learn)
 
-Dokumen ini merangkum tahapan **Split → Train/Test → Modeling → Evaluation** untuk model deteksi gangguan/gerakan **Smart Kotak Amal (Team BesokKamis)**, melanjutkan dokumentasi pengumpulan dan pembersihan dataset pada [Alur_Pengumpulan_dan_Cleaning_Dataset.docx](Alur_Pengumpulan_dan_Cleaning_Dataset.docx).
+Dokumen ini merangkum tahapan **Split → Train/Test → Modeling → Evaluation** untuk model deteksi gangguan/gerakan **infaQu (Team BesokKamis)**, melanjutkan dokumentasi pengumpulan dan pembersihan dataset pada [Alur_Pengumpulan_dan_Cleaning_Dataset.docx](Alur_Pengumpulan_dan_Cleaning_Dataset.docx).
 
 - **Script training:** [ai/mpu6050/train.py](../ai/mpu6050/train.py)
 - **Script inferensi:** [ai/mpu6050/predict.py](../ai/mpu6050/predict.py) & [server.py](../server.py)
 - **Artefak model:** [ai/mpu6050/models/mpu6050_rf.joblib](../ai/mpu6050/models/mpu6050_rf.joblib)
 - **Laporan JSON mentah:** [ai/mpu6050/models/mpu6050_rf_evaluation.json](../ai/mpu6050/models/mpu6050_rf_evaluation.json)
-- **Waktu pelatihan tercatat:** `2026-11-28T07:44:53Z` (`scikit-learn` v1.9.0)
+- **Versi C untuk ESP32:** [firmware/esp32_main/mpu_model.h](../firmware/esp32_main/mpu_model.h), dibuat oleh [ekspor_esp32.py](../ai/mpu6050/ekspor_esp32.py) (belum dipakai firmware)
+- **Waktu pelatihan tercatat:** `2027-01-01T07:31:53Z` (`scikit-learn` v1.9.0)
+
+> **Yang berubah dari model 28 November 2026:** jumlah pohon turun dari 500 menjadi 50 dan kedalamannya dibatasi 10, supaya model muat di ESP32. Ukuran file turun dari 5,6 MB menjadi 0,5 MB. Akurasinya hampir sama, dari 89,78% menjadi 89,62%. Datanya tidak berubah. Laporan Stage 3 (`.docx`/`.pdf`) dan gambar `gambar/mpu6050_*.png` masih memakai angka model lama.
 
 ---
 
@@ -58,9 +61,9 @@ Untuk mencegah kebocoran tersebut, evaluasi memakai **3-fold `StratifiedGroupKFo
 
 | Fold | Sesi Train (8 sesi) | Baris Train | Sesi Test (4 sesi) | Baris Test | Accuracy Fold |
 |---|---|---:|---|---:|---:|
-| Fold 1 | `s02, s03, s05, s06, s07, s08, s11, s12` | 425 (66,8%) | `s01, s04, s09, s10` | 211 (33,2%) | **91,47%** |
-| Fold 2 | `s01, s02, s04, s05, s08, s09, s10, s11` | 423 (66,5%) | `s03, s06, s07, s12` | 213 (33,5%) | **84,51%** |
-| Fold 3 | `s01, s03, s04, s06, s07, s09, s10, s12` | 424 (66,7%) | `s02, s05, s08, s11` | 212 (33,3%) | **93,40%** |
+| Fold 1 | `s02, s03, s05, s06, s07, s08, s11, s12` | 425 (66,8%) | `s01, s04, s09, s10` | 211 (33,2%) | **92,89%** |
+| Fold 2 | `s01, s02, s04, s05, s08, s09, s10, s11` | 423 (66,5%) | `s03, s06, s07, s12` | 213 (33,5%) | **82,16%** |
+| Fold 3 | `s01, s03, s04, s06, s07, s09, s10, s12` | 424 (66,7%) | `s02, s05, s08, s11` | 212 (33,3%) | **93,87%** |
 
 Setelah seluruh 636 baris memperoleh prediksi *out-of-fold* dari ketiga fold di atas, **model final** (`mpu6050_rf.joblib`) dilatih ulang menggunakan seluruh **636 baris** untuk dipakai pada inferensi live.
 
@@ -72,7 +75,8 @@ Algoritma yang digunakan adalah **`RandomForestClassifier`** dari `scikit-learn`
 
 | Parameter | Nilai | Alasan |
 |---|---|---|
-| `n_estimators` | `500` | Ensemble cukup besar untuk hasil stabil pada 636 baris |
+| `n_estimators` | `50` | Hasil hampir sama dengan 500 pohon, tetapi jauh lebih kecil |
+| `max_depth` | `10` | Membatasi ukuran tiap pohon supaya model muat di flash ESP32 |
 | `max_features` | `"sqrt"` | Standar Random Forest untuk variasi antar pohon |
 | `class_weight` | `"balanced_subsample"` | Menyeimbangkan bobot kelas (`Normal` hanya 128 baris vs ~169 baris pada kelas lain) |
 | `random_state` | `42` | Reproduktifitas eksperimen |
@@ -86,20 +90,20 @@ Algoritma yang digunakan adalah **`RandomForestClassifier`** dari `scikit-learn`
 
 | Metrik | Skor |
 |---|---:|
-| **Accuracy** | **89,78%** (`0.8978`) |
-| **Macro Precision** | **90,00%** (`0.9000`) |
-| **Macro Recall** | **90,21%** (`0.9021`) |
-| **Macro F1-Score** | **90,05%** (`0.9005`) |
-| **Weighted F1-Score** | **89,75%** (`0.8975`) |
+| **Accuracy** | **89,62%** (`0.8962`) |
+| **Macro Precision** | **89,89%** (`0.8989`) |
+| **Macro Recall** | **90,06%** (`0.9006`) |
+| **Macro F1-Score** | **89,88%** (`0.8988`) |
+| **Weighted F1-Score** | **89,57%** (`0.8957`) |
 
 ### Performa per Kelas
 
 | Kelas | Precision | Recall | F1-Score | Support |
 |---|---:|---:|---:|---:|
 | `Normal` | 92,54% | 96,88% | 94,66% | 128 |
-| `Diguncang` | 85,19% | 81,66% | 83,38% | 169 |
-| `Diangkat` | 86,67% | 91,76% | 89,14% | 170 |
-| `Terguling` | 95,63% | 90,53% | 93,01% | 169 |
+| `Diguncang` | 86,62% | 80,47% | 83,44% | 169 |
+| `Diangkat` | 85,41% | 92,94% | 89,01% | 170 |
+| `Terguling` | 95,00% | 89,94% | 92,40% | 169 |
 
 ### Confusion Matrix
 
@@ -107,24 +111,24 @@ Baris = label aktual, Kolom = label prediksi:
 
 | Aktual \ Prediksi | `Normal` | `Diguncang` | `Diangkat` | `Terguling` | Total |
 |---|---:|---:|---:|---:|---:|
-| **`Normal`** | **124** | 2 | 2 | 0 | 128 |
-| **`Diguncang`** | 4 | **138** | 20 | 7 | 169 |
-| **`Diangkat`** | 4 | 10 | **156** | 0 | 170 |
-| **`Terguling`** | 2 | 12 | 2 | **153** | 169 |
+| **`Normal`** | **124** | 1 | 3 | 0 | 128 |
+| **`Diguncang`** | 4 | **136** | 21 | 8 | 169 |
+| **`Diangkat`** | 4 | 8 | **158** | 0 | 170 |
+| **`Terguling`** | 2 | 12 | 3 | **152** | 169 |
 
 ---
 
 ## 5. Analisis & Insight Hasil Model
 
 1. **Deteksi kondisi aman (`Normal`) sangat kuat (F1 94,66%, Recall 96,88%):**  
-   Dari 128 detik kondisi `Normal` (termasuk saat mengetuk meja, memasukkan uang, dan menggeser pelan), hanya 4 detik yang keliru dianggap gangguan (2 `Diguncang`, 2 `Diangkat`). Risiko *false alarm* saat pemakaian normal tergolong rendah.
-2. **Deteksi `Terguling` memiliki presisi tertinggi (95,63%):**  
+   Dari 128 detik kondisi `Normal` (termasuk saat mengetuk meja, memasukkan uang, dan menggeser pelan), hanya 4 detik yang keliru dianggap gangguan (1 `Diguncang`, 3 `Diangkat`). Risiko *false alarm* saat pemakaian normal tergolong rendah.
+2. **Deteksi `Terguling` memiliki presisi tertinggi (95,00%):**  
    Perubahan arah vektor gravitasi pada `mean_x`, `mean_y`, dan `mean_z` memisahkan kotak yang rebah/terbalik secara jelas dari posisi tegak.
 3. **Kesalahan terbanyak terjadi antara `Diguncang` dan `Diangkat`:**  
-   - `20` sampel `Diguncang` terprediksi sebagai `Diangkat` dan `10` sampel `Diangkat` terprediksi sebagai `Diguncang`. Secara fisik, mengangkat kotak dengan cepat juga menimbulkan guncangan/getaran akselerasi sebelum kembali stabil di udara, dan mengguncang kotak ke atas-bawah menyerupai awal gerakan mengangkat.
+   - `21` sampel `Diguncang` terprediksi sebagai `Diangkat` dan `8` sampel `Diangkat` terprediksi sebagai `Diguncang`. Secara fisik, mengangkat kotak dengan cepat juga menimbulkan guncangan/getaran akselerasi sebelum kembali stabil di udara, dan mengguncang kotak ke atas-bawah menyerupai awal gerakan mengangkat.
    - `12` sampel `Terguling` terprediksi sebagai `Diguncang`, umumnya terjadi pada detik transisi saat kotak sedang didorong/dijatuhkan sebelum benar-benar rebah.
-   - Untuk skenario keamanan kotak amal, ketiga kelas non-`Normal` (`Diguncang`, `Diangkat`, `Terguling`) sama-sama merupakan **kondisi gangguan/peringatan**, sehingga jika digabung secara biner (aman vs gangguan), kesalahan pemisahan antar sesama kelas gangguan tidak menghambat pemicuan alarm.
-4. **Variasi antar sesi terlihat pada Fold 2 (84,51% vs 91,47% dan 93,40%):**  
+   - Untuk skenario keamanan kotak amal, ketiga kelas non-`Normal` (`Diguncang`, `Diangkat`, `Terguling`) sama-sama merupakan **kondisi gangguan/peringatan**, sehingga tertukar di antara ketiganya tidak menghambat alarm. Jika digabung menjadi aman dan gangguan, 498 dari 508 detik gangguan (98,0%) tetap dikenali sebagai gangguan. Hitungan ini per detik dan belum memasukkan syarat keyakinan 0,65 serta dua kali berturut-turut.
+4. **Variasi antar sesi terlihat pada Fold 2 (82,16% vs 92,89% dan 93,87%):**  
    Evaluasi berbasis sesi berhasil memperlihatkan perbedaan karakteristik gerak antar sesi rekaman (mis. `s03, s06, s07, s12`).
 
 ---
@@ -134,9 +138,11 @@ Baris = label aktual, Kolom = label prediksi:
 1. **Ekstraksi fitur di ESP32 ([firmware/esp32_main/esp32_main.ino](../firmware/esp32_main/esp32_main.ino)):**  
    Sensor MPU6050 dibaca setiap `20 ms` (`50 Hz`). Setiap `1.000 ms` (minimal 10 sampel valid), ESP32 menghitung 10 fitur statistik (`mean`, `std`, `acc_max/min`, `gyro_max/mean`) dan memasukkannya ke antrean FreeRTOS (`mpuFeatureQueue`) agar task background mengirimkannya melalui `HTTP POST /mpu/predict` tanpa mengganggu pembacaan sensor maupun aktuator donasi. Pengiriman dilewati sementara ketika servo sedang bergerak (`servoBusyUntil`).
 2. **Pelatihan & evaluasi ([ai/mpu6050/train.py](../ai/mpu6050/train.py)):**  
-   Script memuat 4 CSV bersih di `data_bersih/`, memvalidasi kelengkapan fitur, keabsahan label/sesi, serta duplikasi baris. Evaluasi dilakukan dengan 3-fold `StratifiedGroupKFold` berbasis `sesi` untuk menghitung metrik *out-of-fold*, lalu `RandomForestClassifier` dilatih ulang pada seluruh 636 baris dan disimpan sebagai bundle `.joblib` beserta `mpu6050_rf_evaluation.json`.
+   Script memuat 4 CSV bersih di `data_bersih/`, memvalidasi kelengkapan fitur, keabsahan label/sesi, serta duplikasi baris. Evaluasi dilakukan dengan 3-fold `StratifiedGroupKFold` berbasis `sesi` untuk menghitung metrik *out-of-fold*, lalu `RandomForestClassifier` dilatih ulang pada seluruh 636 baris dan disimpan sebagai bundle `.joblib` beserta `mpu6050_rf_evaluation.json`. Script juga membuat `mpu_model.h`, kecuali dijalankan dengan `--tanpa-header`.
 3. **Inferensi server ([ai/mpu6050/predict.py](../ai/mpu6050/predict.py) & [server.py](../server.py)):**  
    Server memuat bundle `.joblib` saat startup. Setiap payload JSON 10 fitur yang masuk ke `POST /mpu/predict` diprediksi kelas dan probabilitasnya, dicatat ke `hasil/mpu_log.txt`, dan ditayangkan ke endpoint `/mpu/latest`, `/dashboard.json`, serta halaman web monitor di port `8000`.
+4. **Ekspor ke ESP32 ([ai/mpu6050/ekspor_esp32.py](../ai/mpu6050/ekspor_esp32.py)):**  
+   Script mengubah Random Forest menjadi tabel C (sekitar 85 KB) dengan fungsi `mpuPredict()`, tanpa library tambahan. `esp32_main.ino` **belum** memuat header ini, jadi prediksi live masih berjalan di laptop. Setelah dipasang, alarm bisa bekerja walaupun Wi-Fi atau server mati.
 
 ---
 
@@ -144,12 +150,13 @@ Baris = label aktual, Kolom = label prediksi:
 
 ### Keterbatasan Model
 - **Satu operator & lokasi terkontrol:** seluruh 12 sesi direkam oleh satu orang di satu tempat; model perlu diuji ulang dengan operator berbeda di kondisi kotak terpasang nyata.
+- **Alarm bergantung pada server:** selama `mpu_model.h` belum dipakai, alarm tidak bekerja jika Wi-Fi atau `server.py` mati.
 - **Penanganan getaran servo:** saat inferensi live di `esp32_main.ino`, pengiriman fitur ke `/mpu/predict` dilewati selama `millis() < servoBusyUntil` agar getaran motor servo tidak memicu prediksi `Diguncang`.
 
 ### Checklist Kesesuaian Guideline Stage 3
 - **Sudah sesuai pada tahap pemodelan:** dataset sensor real CSV berlabel (636 baris ≥ 150, 4 kelas ≥ 3), alur lengkap `Collect → Clean → Label → Split → Train/Test → Modeling → Evaluation`, algoritma `scikit-learn`, metrik **Accuracy**, **Precision**, **Recall/F1**, dan **Confusion Matrix**, contoh dataset, logika program, serta insight model.
 - **Sudah diimplementasi di luar pemodelan:**
   1. **Respons aktuator fisik (Bagian D & F):** `esp32_main.ino` membaca respons `POST /mpu/predict`; kelas bukan `Normal` dengan confidence ≥ 0,65 dua kali berturut-turut membunyikan buzzer (GPIO 4) dan menampilkan `PERINGATAN!` di LCD.
-  2. **Dashboard Streamlit (Bagian G):** `dashboard.py` menampilkan data sensor real-time, hasil prediksi, grafik historis, dan evaluasi model.
-- **Perlu dilengkapi untuk pengumpulan final:**
+  2. **Dashboard Streamlit (Bagian G):** `dashboard.py` menampilkan data sensor real-time, hasil prediksi, dan grafik historis. Evaluasi model tidak tampil di dashboard dan dibaca dari laporan ini.
+- **Catatan saat Stage 3:**
   1. **Pengujian end-to-end & dokumen final (Bagian H):** menambahkan foto wiring/pengujian skenario, lalu menggabungkan laporan ini ke dokumen akhir **`.docx`** beserta video demo **`.mp4`** (3–7 menit).

@@ -1,4 +1,4 @@
-# Chatbot "Tanya Kotak Amal": panduan untuk Claude
+# Chatbot "Tanya infaQu": panduan untuk Claude
 
 File ini ditulis untuk Claude (atau AI coding lain) yang akan memasang chatbot ke dashboard. Baca seluruhnya
 sebelum mengubah kode.
@@ -8,7 +8,7 @@ dikerjakan hanya bagian tampilan. Jangan menulis ulang `asisten.py`.
 
 ## 1. Tentang proyek
 
-Kotak Amal Cerdas adalah kotak amal masjid yang menghitung dan mencatat uang kertas (kamera + model YOLO) dan koin.
+infaQu adalah kotak amal masjid yang menghitung dan mencatat uang kertas (kamera + model YOLO) dan koin.
 Fungsi utamanya **menghitung uang**. Alarm gerakan hanya pendukung. Data masuk ke `server.py`, lalu ditampilkan di
 `dashboard.py` (Streamlit).
 
@@ -90,7 +90,7 @@ dan menjadi pesan di `jawaban`.
 ```python
 @st.fragment
 def bagian_tanya():
-    st.markdown("### Tanya Kotak Amal")
+    st.markdown("### Tanya infaQu")
     hasil = None
     for kolom, (tulisan, intent, periode) in zip(st.columns(len(asisten.TOMBOL_CEPAT)), asisten.TOMBOL_CEPAT):
         if kolom.button(tulisan, key=f"cepat_{intent}", width="stretch"):

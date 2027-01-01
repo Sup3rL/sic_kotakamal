@@ -1,5 +1,7 @@
 # Naskah Video Demo — Smart Kotak Amal (Team BesokKamis)
 
+> **Arsip.** Naskah Stage 3. Nama produk (sekarang infaQu) dan angka di dalamnya belum diperbarui.
+
 Target durasi **±6 menit** (syarat guideline 3–7 menit; segmen inference boleh diperpanjang). Urutan mengikuti poin wajib guideline. Kolom "Layar" adalah
 yang direkam; kolom "Narasi" boleh dibaca bebas, tidak harus kata per kata.
 

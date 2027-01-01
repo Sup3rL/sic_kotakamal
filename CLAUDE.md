@@ -1,4 +1,6 @@
-# Konteks Kerja — Smart Kotak Amal
+# Konteks Kerja — infaQu
+
+Nama produk sekarang **infaQu** (tulis persis seperti ini). Nama lama: Smart Kotak Amal, Kotak Amal Cerdas.
 
 Baca [Konteks.md](Konteks.md) untuk desain dan status proyek, [README.md](README.md) untuk peta repository, dan [docs/HOW_TO_USE.md](docs/HOW_TO_USE.md) untuk penggunaan sistem.
 
@@ -8,8 +10,10 @@ Baca [Konteks.md](Konteks.md) untuk desain dan status proyek, [README.md](README
 - `firmware/esp32_cam/esp32_cam.ino`: ESP32-CAM mengambil foto dan mengirimnya melalui HTTP ke `server.py`.
 - `scripts/record.py`: rekam fitur per detik dan sampel 50 Hz ke `data/`.
 - `scripts/clean_data.py`: baca `data/`, hasilkan `data_bersih/`.
-- `ai/money/`: detektor dan model ONNX uang.
-- `ai/mpu6050/train.py`: latih dan evaluasi Random Forest dari `data_bersih/*.csv`, dengan split berdasarkan sesi.
+- `ai/README.md`: ringkasan semua AI di proyek ini.
+- `ai/money/`: detektor dan model ONNX uang. `server.py` memakai `uang_kertas_kotak_v3.onnx`.
+- `ai/mpu6050/train.py`: latih dan evaluasi Random Forest dari `data_bersih/*.csv`, dengan split berdasarkan sesi. Sekaligus membuat `firmware/esp32_main/mpu_model.h`.
+- `ai/mpu6050/ekspor_esp32.py`: ubah model `.joblib` menjadi `mpu_model.h`. Header ini belum dipakai `esp32_main.ino`, jadi inferensi masih di laptop.
 - `ai/mpu6050/predict.py`: loader dan fungsi inferensi MPU6050 yang dipakai endpoint HTTP server.
 - `ai/mpu6050/models/`: model MPU6050 dan laporan evaluasi.
 - `dashboard.py`: dashboard Streamlit; membaca data live dari `server.py` (`/dashboard.json`, `/mpu/history`).

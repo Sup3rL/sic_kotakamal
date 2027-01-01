@@ -1,7 +1,8 @@
-# Panduan Penggunaan — AI Kotak Amal (sic_kotakamal)
+# Panduan Penggunaan — infaQu
 
-Dokumen ini menjelaskan dua jalur AI yang berbeda: deteksi nominal uang dari kamera dan klasifikasi
-gerakan MPU6050 dari fitur sensor. Instruksi tersedia untuk **Linux (Arch)** dan **Windows**.
+Dokumen ini menjelaskan cara menjalankan infaQu: pembacaan uang dari kamera, pencatatan koin, deteksi gerakan, dan
+dashboard. Penjelasan AI-nya ada di [ai/README.md](../ai/README.md). Nama Wi-Fi portal dan tulisan di LCD masih memakai
+"Kotak Amal" karena firmware belum diganti. Instruksi tersedia untuk **Linux (Arch)** dan **Windows**.
 
 ---
 
@@ -15,6 +16,9 @@ ESP32-CAM foto → POST http://<ip-laptop>:8000/capture?cam=top
 Klasifikasi MPU6050:
 MPU6050 → ESP32 main → HTTP POST /mpu/predict lewat Wi-Fi
    → server.py → model gerakan (mpu6050_rf.joblib) → terminal, browser, dan hasil/mpu_log.txt
+
+Koin (tanpa AI):
+CH-926 → jumlah pulsa → ESP32 main → HTTP POST /coin → server.py → total infak
 ```
 
 Kedua model berjalan di proses `server.py` yang sama. ESP32-CAM mengirim foto uang dan ESP32 main
@@ -29,7 +33,8 @@ dibaca kembali oleh `esp32_main.ino` untuk mengendalikan **buzzer alarm (`GPIO 4
 sic_kotakamal/
 ├── firmware/
 │   ├── esp32_cam/esp32_cam.ino          # firmware ESP32-CAM (kirim foto ke server)
-│   └── esp32_main/esp32_main.ino  # firmware ESP32 main (sensor, servo, trigger, buzzer, LCD)
+│   ├── esp32_main/esp32_main.ino  # firmware ESP32 main (sensor, servo, trigger, buzzer, LCD)
+│   └── esp32_main/mpu_model.h     # model gerakan versi C, dibuat train.py (belum dipakai firmware)
 ├── data/                          # dataset MPU6050 mentah & fitur sebelum cleaning
 ├── data_bersih/                   # dataset hasil cleaning (untuk train.py)
 ├── scripts/                       # perekaman, cleaning, dan utilitas dataset
@@ -41,7 +46,7 @@ sic_kotakamal/
 │   ├── money/
 │   │   ├── predict.py  # deteksi uang dari foto
 │   │   └── models/     # uang_kertas_kotak_v3.onnx (dipakai server.py), uang_kertas_kotak_v2.onnx (cadangan), uang_kertas_kotak_v1.onnx, uang_kertas_v2.onnx, uang_v2.onnx (12 kelas, default CLI)
-│   ├── mpu6050/        # train.py, predict.py, models/*.joblib + laporan evaluasi
+│   ├── mpu6050/        # train.py, predict.py, ekspor_esp32.py, models/*.joblib + laporan evaluasi
 │   ├── requirements.txt
 │   ├── setup.bat       # setup sekali (Windows)
 │   └── README.md       # dokumentasi teknis ai/
@@ -154,8 +159,9 @@ foto di port **8000** serta fitur MPU di `POST /mpu/predict`.
 
 ## 7. Prediksi MPU6050 melalui HTTP
 
-Model `mpu6050_rf.joblib` berada di laptop dan dijalankan oleh `server.py`; model tidak di-flash ke
-ESP32. Firmware ESP32 main menghitung sepuluh fitur dari MPU6050 setiap detik, lalu mengirimkannya
+Model `mpu6050_rf.joblib` berada di laptop dan dijalankan oleh `server.py`; model belum di-flash ke
+ESP32 (versi C-nya, `mpu_model.h`, sudah dibuat tetapi belum dipakai firmware). Jadi alarm membutuhkan Wi-Fi dan
+`server.py` yang menyala. Firmware ESP32 main menghitung sepuluh fitur dari MPU6050 setiap detik, lalu mengirimkannya
 ke `POST /mpu/predict` lewat Wi-Fi. Tidak perlu membuka Serial Monitor atau menjalankan script MPU
 terpisah. Saat operasi normal tidak perlu USB; USB hanya dipakai untuk flashing firmware atau
 perekaman dataset secara terpisah.
@@ -192,7 +198,7 @@ Dashboard berupa **satu halaman** untuk pengurus (tidak ada tab dan tidak ada mo
 
 | Bagian | Isi |
 |---|---|
-| Banner infak | Total infak terkumpul, infak hari ini, dana teralokasi, sisa saldo |
+| Banner infak | Sisa saldo infak (angka besar), total infak terkumpul, dana teralokasi, infak hari ini |
 | Status kotak | Prediksi model MPU6050 (Aman / diguncang / diangkat / terguling) + confidence, kemiringan, getaran, putaran |
 | Isi uang kertas / isi koin | Persentase kepenuhan tiap tempat, masing-masing dari satu VL53L0X |
 | Pengaturan Alarm | Saklar On/Off buzzer dan tombol **Hentikan alarm** (`/admin/buzzer/mute`, `/admin/buzzer/stop`) |
@@ -204,7 +210,16 @@ Dashboard berupa **satu halaman** untuk pengurus (tidak ada tab dan tidak ada mo
 Metrik evaluasi model (accuracy, precision, recall, F1, confusion matrix) tidak lagi tampil di dashboard;
 lihat `ai/mpu6050/models/mpu6050_rf_evaluation.json` dan [Laporan_Modeling_MPU6050.md](Laporan_Modeling_MPU6050.md).
 
-Dashboard berjalan sepenuhnya offline di jaringan lokal; tidak memakai LLM atau layanan internet.
+Dashboard berjalan di jaringan lokal tanpa internet. Chatbot `asisten.py` belum dipasang di dashboard. Chatbot bisa dicoba
+lewat terminal, dengan `server.py` menyala. Pertanyaan bebas membutuhkan internet dan kunci Gemini, sedangkan perintah
+`--cepat` tidak:
+
+```powershell
+ai\.venv\Scripts\python asisten.py --cepat ringkasan minggu_ini
+ai\.venv\Scripts\python asisten.py "minggu lalu dapat berapa?"
+```
+
+Cara mengisi kunci dan memasangnya ada di [ASISTEN.md](ASISTEN.md).
 
 ## 7b. Uji skenario end-to-end (bagian H guideline)
 
@@ -242,7 +257,11 @@ ai\.venv\Scripts\python ai\mpu6050\train.py
 ```
 
 Perintah `train.py` memperbarui `ai/mpu6050/models/mpu6050_rf.joblib` dan laporan evaluasi
-`ai/mpu6050/models/mpu6050_rf_evaluation.json` dari `data_bersih/`.
+`ai/mpu6050/models/mpu6050_rf_evaluation.json` dari `data_bersih/`. Script juga membuat ulang
+`firmware/esp32_main/mpu_model.h`. Jalankan ulang `server.py` supaya model baru dipakai.
+
+- `--pohon 500 --kedalaman 0`: melatih model besar yang lama, hanya untuk server.
+- `--tanpa-header`: tidak membuat `mpu_model.h`.
 
 ---
 
@@ -353,16 +372,19 @@ Jika hanya ingin menguji foto yang sudah ada (tanpa ESP32-CAM):
 ### Linux (Arch)
 
 ```bash
-ai/.venv/bin/python ai/money/predict.py photos/top --save hasil_manual
-ai/.venv/bin/python ai/money/predict.py foto.jpg
+ai/.venv/bin/python ai/money/predict.py photos/top --save hasil_manual --model ai/money/models/uang_kertas_kotak_v3.onnx
+ai/.venv/bin/python ai/money/predict.py foto.jpg --model ai/money/models/uang_kertas_kotak_v3.onnx
 ```
 
 ### Windows
 
 ```powershell
-ai\.venv\Scripts\python ai\money\predict.py photos\top --save hasil_manual
-ai\.venv\Scripts\python ai\money\predict.py foto.jpg
+ai\.venv\Scripts\python ai\money\predict.py photos\top --save hasil_manual --model ai\money\models\uang_kertas_kotak_v3.onnx
+ai\.venv\Scripts\python ai\money\predict.py foto.jpg --model ai\money\models\uang_kertas_kotak_v3.onnx
 ```
+
+Isi `--model` seperti di atas supaya sama dengan model yang dipakai `server.py`. Tanpa `--model`, script memakai
+`uang_v2.onnx` yang lama.
 
 Arti output:
 
@@ -372,7 +394,7 @@ foto.jpg  ->  status=ok  total=Rp10.000
 ```
 
 - `status=ok`     semua confidence ≥ 0,65 → langsung catat
-- `status=ragu`   ada yang < 0,65; belum ada fallback Gemini, jadi hasilnya belum yakin
+- `status=ragu`   ada yang < 0,65; tidak masuk total dan perlu dicek pengurus di dashboard
 - `status=kosong` tidak ada uang terdeteksi
 
 Ambang yakin bisa diubah: `--thr 0.80` (default 0.65).
@@ -388,7 +410,7 @@ Ambang yakin bisa diubah: `--thr 0.80` (default 0.65).
 | ESP32-CAM tidak mengirim (foto tidak muncul) | Cek alamat server dan Wi-Fi kamera di Serial Monitor; atur ulang lewat portal `KotakAmal-Kamera` (bagian 5) |
 | POST gagal / connection refused | Server `server.py` belum jalan — mulai dulu, baru masukkan uang |
 | Port 8000 tidak bisa diakses dari ESP32 | Izinkan port di firewall (`ufw allow 8000` / `firewalld`) |
-| Foto tersimpan tapi status selalu `ragu` | Periksa pencahayaan, pantulan, dan posisi uang. Fallback Gemini belum diimplementasikan. |
+| Foto tersimpan tapi status selalu `ragu` | Periksa pencahayaan, pantulan, dan posisi uang. Isi nominalnya di panel **Cek infak yang belum terbaca**. |
 | Tidak ada baris `[MPU]` di terminal server | Pastikan ESP32 main tersambung ke Wi-Fi yang sama, alamat server benar (bagian 5), dan model `mpu6050_rf.joblib` berhasil dimuat |
 
 ---

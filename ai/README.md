@@ -1,120 +1,148 @@
-# AI Kotak Amal (lokal, untuk uji coba)
+# AI di infaQu
 
-Deteksi nominal uang Rupiah dari foto. `server.py` memakai `money/models/uang_kertas_kotak_v3.onnx`
-(7 kelas uang kertas k1000..k100000; koin tidak dibaca kamera). Default CLI/`MoneyDetector()` tanpa
-argumen masih `uang_v2.onnx` (12 kelas: kertas, koin, lain). Implementasi memakai **onnxruntime** saja (tanpa
-ultralytics/torch), jadi install cepat dan hemat RAM/disk — cocok untuk laptop server CPU.
+infaQu memakai dua model yang dilatih sendiri dan satu chatbot tambahan. Diperbarui 1 Januari 2027.
+
+| Bagian | Tugas | Model | Jalan di | Hasil uji |
+|---|---|---|---|---|
+| Pembaca uang (`money/`) | Membaca nominal uang kertas dari foto | YOLO26n, `uang_kertas_kotak_v3.onnx` | Laptop (`server.py`) | 410 dari 413 foto benar (99,3%), lihat catatan di bawah |
+| Deteksi gerakan (`mpu6050/`) | Membedakan Normal, Diguncang, Diangkat, Terguling | Random Forest, 50 pohon | Laptop (`server.py`) | Akurasi 89,6%, macro F1 89,9% |
+| Chatbot (`../asisten.py`) | Menjawab pertanyaan pengurus dari catatan kotak | Gemini 3.5 Flash-Lite, tidak dilatih sendiri | Internet | Belum diuji dengan Gemini asli |
+
+Koin **tidak** dibaca oleh AI. Nominalnya ditentukan modul CH-926 dari jumlah pulsa.
+
+Angka 99,3% berasal dari foto di kotak yang sama pada malam yang sama. Untuk uang yang lebih lusuh atau cahaya yang
+berbeda, hasilnya bisa lebih rendah. Penjelasannya ada di
+[laporan model uang](../docs/Laporan_Modeling_Uang_YOLO.md) bagian 6.
 
 ## Isi folder
 
-```
+```text
 ai/
 ├── money/
-│   ├── predict.py       # detektor uang: CLI + class MoneyDetector
-│   └── models/          # model ONNX uang
+│   ├── predict.py        # detektor uang: CLI + class MoneyDetector (onnxruntime, tanpa torch)
+│   └── models/           # lima model ONNX, lihat tabel di bawah
 ├── mpu6050/
-│   ├── train.py         # training/evaluasi Random Forest
-│   ├── predict.py       # load dan prediksi model MPU
-│   └── models/          # model dan laporan evaluasi MPU
-├── requirements.txt    # dependency kedua model
-└── setup.bat           # buat venv + install dependency (Windows)
+│   ├── train.py          # latih dan uji Random Forest, lalu buat header ESP32
+│   ├── predict.py        # muat model dan prediksi, dipakai server.py
+│   ├── ekspor_esp32.py   # ubah model .joblib menjadi firmware/esp32_main/mpu_model.h
+│   └── models/           # mpu6050_rf.joblib + mpu6050_rf_evaluation.json
+├── requirements.txt      # dependency kedua model dan dashboard
+└── setup.bat             # buat venv + pasang dependency (Windows)
 ```
 
-## Setup (sekali saja, di Windows)
+## Setup (sekali saja)
 
-Klik dua kali `setup.bat`, atau dari cmd:
+Windows: klik dua kali `setup.bat`. Linux:
 
-```bat
-cd C:\Users\mutaq\Documents\code\SIC\sic_kotakamal\ai
-setup.bat
+```bash
+cd ai
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt
 ```
 
-## Pakai dari terminal
+Semua perintah di bawah dijalankan dari **root repository**. Di Linux, ganti `ai\.venv\Scripts\python` menjadi
+`ai/.venv/bin/python`.
+
+## 1. Pembaca uang (YOLO26n)
+
+| Model | Kelas | Keterangan |
+|---|---:|---|
+| `uang_kertas_kotak_v3.onnx` | 7 | **Dipakai `server.py`.** Dilatih ulang dengan 413 foto dari kotak (30-31 Desember 2026) |
+| `uang_kertas_kotak_v2.onnx` | 7 | Cadangan, model sebelum v3 |
+| `uang_kertas_kotak_v1.onnx` | 7 | Percobaan pertama dengan foto kotak sendiri |
+| `uang_kertas_v2.onnx` | 7 | Hanya dataset publik, belum mengenal foto kotak |
+| `uang_v2.onnx` | 12 | Kertas + koin, dataset publik. Masih menjadi bawaan `predict.py` kalau `--model` tidak diisi |
+
+Tujuh kelasnya adalah `k1000`, `k2000`, `k5000`, `k10000`, `k20000`, `k50000`, dan `k100000`.
+
+### Coba dari terminal
+
+Isi `--model` supaya yang diuji sama dengan model yang dipakai alat:
 
 ```bat
-.venv\Scripts\python money\predict.py foto.jpg
-.venv\Scripts\python money\predict.py folder_foto\ --save hasil\     :: simpan foto berkotak
-.venv\Scripts\python money\predict.py ..\photos\top --save hasil\    :: foto asli dari ESP32-CAM
+ai\.venv\Scripts\python ai\money\predict.py foto.jpg --model ai\money\models\uang_kertas_kotak_v3.onnx
+ai\.venv\Scripts\python ai\money\predict.py photos\top --save hasil_manual --model ai\money\models\uang_kertas_kotak_v3.onnx
 ```
 
 Contoh output:
 
-```
+```text
 foto.jpg  ->  status=ok  total=Rp10.000
    k10000  conf 0.95  yakin
 ```
 
-- `status=ok`    semua confidence >= 0,65 → langsung catat
-- `status=ragu`  ada yang < 0,65 → hasil belum yakin; fallback Gemini belum diimplementasikan
-- `status=kosong`tidak ada uang terdeteksi
+| Status | Arti | Yang dilakukan sistem |
+|---|---|---|
+| `ok` | Semua uang terbaca dengan keyakinan minimal 0,65 | Nominal langsung masuk total |
+| `ragu` | Ada yang di bawah 0,65 | Tidak masuk total. Fotonya muncul di dashboard untuk dicek pengurus |
+| `kosong` | Tidak ada uang terdeteksi | Tidak ada yang dicatat |
 
-## Pakai dari kode lain (mis. server FastAPI)
+Ambangnya bisa diubah dengan `--thr 0.65` (keyakinan) dan `--conf 0.25` (ambang deteksi awal).
+
+### Pakai dari kode lain
 
 ```python
 from ai.money.predict import MoneyDetector
 
-det = MoneyDetector()                 # default: ai/money/models/uang_v2.onnx, CPU
-hasil = det.predict(jpeg_bytes)       # path, bytes JPEG (ESP32-CAM), array BGR, atau PIL.Image
+det = MoneyDetector("ai/money/models/uang_kertas_kotak_v3.onnx")
+hasil = det.predict(jpeg_bytes)   # path, bytes JPEG, array BGR, atau PIL.Image
 hasil["status"]   # "ok" | "ragu" | "kosong"
 hasil["total"]    # total rupiah yang yakin
 hasil["items"]    # [{"kelas","nominal","jenis","confidence","yakin","box":[x1,y1,x2,y2]}, ...]
 hasil["result"]   # gambar BGR dengan kotak + label
 ```
 
-## Otomatis: server.py (deteksi foto + klasifikasi MPU)
+## 2. Deteksi gerakan (Random Forest)
 
-`server.py` di root menerima foto di port 8000 (`/capture?cam=`) dari
-`firmware/esp32_cam/esp32_cam.ino`. ESP32-CAM mengirim foto untuk deteksi uang,
-dan ESP32 main mengirim fitur MPU ke `POST /mpu/predict`. Hasil MPU terbaru tersedia di
-`GET /mpu/latest`. Begitu foto masuk, langsung dideteksi:
+ESP32 utama meringkas data MPU6050 menjadi sepuluh fitur setiap detik, lalu mengirimnya ke `POST /mpu/predict`.
+Alarm baru berbunyi kalau kelas selain Normal muncul dua kali berturut-turut dengan keyakinan minimal 0,65.
 
-- `photos/<cam>/<waktu>.jpg` — foto asli
-- `hasil/<cam>/<waktu>.jpg`  — foto berkotak (label + confidence)
-- `hasil/log.txt`           — ringkasan per deteksi (juga dicetak di terminal)
-- `hasil/latest.json`       — hasil deteksi terakhir (untuk dashboard/browser)
+Latih ulang dari `data_bersih/<Label>.csv`:
 
-Jalankan (dari folder `ai/`, pakai venv AI):
-
-```bash
-.venv/bin/python ../server.py            # Linux
-.venv\Scripts\python ..\server.py        # Windows
+```bat
+ai\.venv\Scripts\python ai\mpu6050\train.py
 ```
 
-Browser `http://localhost:8000` menampilkan foto + hasil terakhir. Matikan dengan Ctrl+C.
-Hasil deteksi tidak disimpan sebagai file terpisah per foto selain yang di atas; kalau mau
-dipakai untuk dashboard SQLite, `latest.json`/`log.txt` bisa dibaca.
+Perintah itu memperbarui tiga file: `mpu6050_rf.joblib` (dipakai server), `mpu6050_rf_evaluation.json` (hasil uji), dan
+`firmware/esp32_main/mpu_model.h`. Pengujian memakai 3-fold `StratifiedGroupKFold` per sesi, jadi satu sesi rekaman
+tidak pernah ada di data latih dan data uji sekaligus. File 50 Hz di `data_bersih/raw/` tidak dipakai model ini.
 
-## Catatan
+| Pilihan `train.py` | Kegunaan |
+|---|---|
+| `--pohon 500 --kedalaman 0` | Model besar yang lama, hanya untuk server |
+| `--tanpa-header` | Jangan membuat `mpu_model.h` |
 
-- Ambang yakin bisa diubah: `--thr 0.65` (default) atau `--conf 0.25` (ambang deteksi awal).
-- Foto asli dari kotak bisa menghasilkan `ragu` (LED, pantulan, uang terlipat). Status ini belum
-  menjalankan fallback otomatis; nominalnya tidak dihitung sebagai hasil yakin.
-- File ini versi ringan dari `code/ai/ai/yolo/predict.py` (yang pakai ultralytics). Hasil
-  deteksi setara; tanpa ketergantungan torch.
+### Versi ESP32
 
-## Klasifikasi gerakan MPU6050 (scikit-learn)
+`mpu_model.h` berisi model yang sama dalam bahasa C (sekitar 85 KB) supaya ESP32 bisa menebak gerakan tanpa server.
+Header dibuat otomatis oleh `train.py`, atau dengan perintah ini:
 
-Model gerakan dilatih dari **data bersih per detik**: `../data_bersih/Normal.csv`,
-`Diguncang.csv`, `Diangkat.csv`, dan `Terguling.csv`. Folder `data_bersih/raw/`
-berisi sampel MPU6050 50 Hz hasil cleaning, tetapi tidak dipakai oleh model scikit-learn.
-
-```bash
-python ai/mpu6050/train.py
+```bat
+ai\.venv\Scripts\python ai\mpu6050\ekspor_esp32.py
 ```
 
-Script memeriksa fitur, label, sesi, nilai kosong, dan duplikasi. Evaluasi memakai
-3-fold `StratifiedGroupKFold` berdasarkan `sesi`, supaya satu sesi tidak tersebar
-antara data latih dan validasi. Hasil model Random Forest dan confusion matrix
-disimpan di `ai/mpu6050/models/`. Inputnya sepuluh fitur sensor; metadata seperti label,
-sesi, isi kotak, dan waktu bukan fitur model.
+**Header ini belum dipakai.** `esp32_main.ino` belum memuat `mpu_model.h`, jadi gerakan masih ditebak di laptop dan alarm
+masih membutuhkan Wi-Fi serta `server.py` yang menyala.
 
-Untuk prediksi live, `server.py` memuat model ini bersama detektor uang. ESP32 main menghitung fitur
-MPU6050 setiap detik dan mengirim JSON melalui Wi-Fi ke `POST /mpu/predict`. Hasil tampil di terminal
-server, halaman `http://localhost:8000`, endpoint `GET /mpu/latest`, dan `hasil/mpu_log.txt`.
-Tidak perlu membuka Serial Monitor untuk inferensi live. Firmware ESP32 main harus sudah berisi
-pengiriman fitur HTTP; USB hanya digunakan untuk flashing firmware atau perekaman dataset.
+## 3. Chatbot
 
-`ai/mpu6050/predict.py` berisi fungsi pemuatan dan prediksi yang dipakai server, serta utilitas uji
-Serial/JSON manual. ESP32 main membaca label dan confidence dari respons server untuk mengendalikan
-buzzer dan peringatan LCD. Dashboard Streamlit (`dashboard.py` di root) membaca `/dashboard.json` dan `/mpu/history`.
+`asisten.py` membantu pengurus bertanya dengan bahasa sehari-hari, misalnya "minggu lalu dapat berapa?". Gemini hanya
+memilih maksud pertanyaan dan periodenya. Angkanya dihitung Python dari catatan kotak. Yang dikirim ke Gemini hanya teks
+pertanyaan, bukan data infak atau foto.
 
+Chatbot **belum dipasang di dashboard**. Cara memakai dan memasangnya ada di [ASISTEN.md](../docs/ASISTEN.md) dan
+[chatbot.md](../docs/chatbot.md).
+
+## Menjalankan semuanya
+
+```bat
+ai\.venv\Scripts\python server.py
+```
+
+`server.py` memuat model uang dan model gerakan, lalu menerima foto dan fitur sensor di port 8000. Hasilnya disimpan di
+`hasil/`. Panduan lengkap: [HOW_TO_USE.md](../docs/HOW_TO_USE.md).
+
+## Laporan lengkap
+
+- [Model uang](../docs/Laporan_Modeling_Uang_YOLO.md): dataset, training, dan hasil v1 sampai v3
+- [Model gerakan](../docs/Laporan_Modeling_MPU6050.md): dataset, split per sesi, dan confusion matrix

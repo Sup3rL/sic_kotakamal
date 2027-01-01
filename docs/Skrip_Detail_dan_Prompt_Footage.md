@@ -1,5 +1,7 @@
 # Skrip Detail dan Prompt Footage: TAKAMAS
 
+> **Arsip.** Draf lama. Naskah Stage 4 yang terbaru ada di Google Docs tim, dan nama produknya sekarang infaQu.
+
 Turunan dari [Naskah_Video_Pitch_dan_PCA.md](Naskah_Video_Pitch_dan_PCA.md). Isinya sama, ditambah arah kamera, suara, dan prompt bahasa Inggris kalau ingin membuat footage contoh dengan AI lain.
 
 **Cara memakai prompt:** unggah foto maket atau cuplikan animasi adegan itu sebagai gambar acuan, salin satu prompt untuk satu video, pilih 16:9, dan tambahkan semua tulisan saat edit. Footage AI hanya contoh. Adegan yang membuktikan alat bekerja harus rekaman asli.

@@ -1,5 +1,7 @@
 # Naskah Video Penjelasan Dashboard — Smart Kotak Amal (Team BesokKamis)
 
+> **Arsip.** Naskah Stage 3. Nama produk (sekarang infaQu) dan angka di dalamnya belum diperbarui.
+
 Target durasi **±4 menit**. Video ini khusus menjelaskan dashboard pengurus (`dashboard.py`). Kolom "Layar" berisi
 yang direkam, kolom "Aksi" berisi yang dilakukan saat merekam, dan kolom "Narasi" boleh dibaca bebas, tidak harus
 kata per kata.

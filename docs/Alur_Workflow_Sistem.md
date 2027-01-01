@@ -1,4 +1,4 @@
-# Alur Workflow & Integrasi Sistem — Smart Kotak Amal
+# Alur Workflow & Integrasi Sistem — infaQu
 
 Dokumen ini menjelaskan alur kerja lengkap dari awal hingga akhir beserta bagaimana setiap file kode, model AI, server HTTP, dan perangkat keras ESP32 saling terintegrasi.
 
@@ -8,14 +8,17 @@ Dokumen ini menjelaskan alur kerja lengkap dari awal hingga akhir beserta bagaim
 
 | Lapisan | File | Peran |
 |---|---|---|
-| **ESP32 Utama** | [firmware/esp32_main/esp32_main.ino](../firmware/esp32_main/esp32_main.ino) | Baca IR, MPU6050 (50 Hz), VL53L0X; kendali MOSFET LED, servo nampan, servo penutup lubang, buzzer alarm, LCD 16x2; kirim trigger kamera & fitur MPU via HTTP |
+| **ESP32 Utama** | [firmware/esp32_main/esp32_main.ino](../firmware/esp32_main/esp32_main.ino) | Baca IR, MPU6050 (50 Hz), VL53L0X; kendali MOSFET LED, servo nampan, servo penutup lubang, buzzer alarm, LCD 16x2; hitung pulsa koin CH-926; kirim trigger kamera, koin, & fitur MPU via HTTP |
 | **ESP32-CAM** | [firmware/esp32_cam/esp32_cam.ino](../firmware/esp32_cam/esp32_cam.ino) | Tunggu sinyal trigger `GPIO 13`, ambil foto JPEG VGA, kirim via `HTTP POST /capture?cam=top` |
 | **Perekam Dataset** | [scripts/record.py](../scripts/record.py) | Rekam stream `[FEAT]` (1 Hz) dan `[RAW]` (50 Hz) dari `esp32_main.ino` lewat Serial USB ke `data/` |
 | **Cleaning Dataset** | [scripts/clean_data.py](../scripts/clean_data.py) | Bersihkan data servo, transisi, format, & validasi label dari `data/` ke `data_bersih/` |
-| **Training MPU** | [ai/mpu6050/train.py](../ai/mpu6050/train.py) | Latih & evaluasi Random Forest (`3-fold StratifiedGroupKFold` per sesi) → simpan `mpu6050_rf.joblib` & laporan JSON |
+| **Training MPU** | [ai/mpu6050/train.py](../ai/mpu6050/train.py) | Latih & evaluasi Random Forest (`3-fold StratifiedGroupKFold` per sesi) → simpan `mpu6050_rf.joblib`, laporan JSON, & `mpu_model.h` |
+| **Ekspor ke ESP32** | [ai/mpu6050/ekspor_esp32.py](../ai/mpu6050/ekspor_esp32.py) | Ubah model menjadi [mpu_model.h](../firmware/esp32_main/mpu_model.h). Belum dipakai `esp32_main.ino` |
 | **Inferensi MPU** | [ai/mpu6050/predict.py](../ai/mpu6050/predict.py) | Muat `mpu6050_rf.joblib` dan jalankan prediksi 10 fitur gerakan |
 | **Inferensi Uang** | [ai/money/predict.py](../ai/money/predict.py) | Class `MoneyDetector` memakai `onnxruntime` + OpenCV; `server.py` memakai `uang_kertas_kotak_v3.onnx` |
 | **Server Pusat** | [server.py](../server.py) | Server HTTP port `8000`: satukan ESP32-CAM, ESP32 utama, kedua model AI, log/JSON hasil, dan dashboard web |
+| **Dashboard** | [dashboard.py](../dashboard.py) | Dashboard Streamlit untuk pengurus, membaca data dari `server.py` |
+| **Chatbot** | [asisten.py](../asisten.py) | Menjawab pertanyaan dari catatan kotak. Belum dipasang ke dashboard ([ASISTEN.md](ASISTEN.md)) |
 
 ---
 
@@ -52,6 +55,12 @@ flowchart TD
         S6 --> S7["Buzzer GPIO 4 & LCD 16x2 bunyi/tampil sesuai kelas"]
     end
 
+    subgraph LIVE_KOIN["2C. Alur Koin (tanpa kamera dan tanpa AI)"]
+        K1["CH-926 mengenali koin"] -->|"pulsa GPIO 27"| K2["esp32_main.ino cocokkan jumlah pulsa (tabel COINS)"]
+        K2 --> K3["POST /coin"]
+        K3 --> K4["server.py tambah ke total.json"]
+    end
+
     M1 -.-> S4
     M2 -.-> D5
     D6 -.-> D10
@@ -71,7 +80,7 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
 2. **Pembersihan data ([scripts/clean_data.py](../scripts/clean_data.py)):**  
    Membaca `data/`, membuang baris ketika servo aktif (`+ 1 detik` sesudahnya), memotong `2 detik` awal & akhir sesi, memvalidasi label terhadap kemiringan/gerakan, lalu menulis hasil bersih ke `data_bersih/` dan `data_bersih/ringkasan_cleaning.csv`.
 3. **Training & evaluasi ([ai/mpu6050/train.py](../ai/mpu6050/train.py)):**  
-   Melatih `RandomForestClassifier` dari `data_bersih/<Label>.csv`, mengevaluasi dengan `3-fold StratifiedGroupKFold` berdasarkan `sesi` (anti-leakage), lalu menyimpan model final (`mpu6050_rf.joblib`) dan laporan metrik (`mpu6050_rf_evaluation.json`).
+   Melatih `RandomForestClassifier` dari `data_bersih/<Label>.csv`, mengevaluasi dengan `3-fold StratifiedGroupKFold` berdasarkan `sesi` (anti-leakage), lalu menyimpan model final (`mpu6050_rf.joblib`) dan laporan metrik (`mpu6050_rf_evaluation.json`). Script juga membuat `firmware/esp32_main/mpu_model.h`, yang belum dipakai firmware.
 
 ---
 
@@ -84,7 +93,7 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
    - Membuka server HTTP multithread (`ThreadingHTTPServer`) di port **`8000`**.
 2. **ESP32 Utama ([firmware/esp32_main/esp32_main.ino](../firmware/esp32_main/esp32_main.ino)):**
    - Mematikan MOSFET LED (`GPIO 18`) dan Buzzer (`GPIO 4`) sebelum pin diset output.
-   - Mengarahkan servo nampan (`GPIO 17`) ke `TRAY_FLAT` (`180°`) dan servo penutup lubang (`GPIO 13`) ke `SLOT_OPEN` (`23°`).
+   - Mengarahkan servo nampan (`GPIO 17`) ke `TRAY_FLAT` (`180°`) dan servo penutup lubang (`GPIO 13`) ke `SLOT_OPEN` (`0°`).
    - Memindai I2C (`SDA 21 / SCL 22`): MPU6050 (`0x68`), VL53L0X uang (`0x30`), VL53L0X koin (`0x31`), dan LCD 16x2 (`0x27`/`0x3F`).
    - Menghubungkan Wi-Fi (setelan dari portal HP, atau `secrets.h`) di latar belakang dan menjalankan task FreeRTOS `mpuHttpWorker` (stack 8192 byte, antrean 2 item).
 3. **ESP32-CAM ([firmware/esp32_cam/esp32_cam.ino](../firmware/esp32_cam/esp32_cam.ino)):**
@@ -92,7 +101,7 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
 
 ---
 
-## 5. Tahap 3 — Siklus Kerja Live (Dua Jalur Berjalan Paralel)
+## 5. Tahap 3 — Siklus Kerja Live (Tiga Jalur Berjalan Paralel)
 
 ### A. Jalur Donasi Uang (`donationFlow()` + `serverTick()`)
 
@@ -103,8 +112,8 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
 | 3. Trigger foto | `esp32_main.ino` → `esp32_cam.ino` | `esp32_main.ino` kirim pulsa `HIGH` 200 ms (`TRIGGER_MS`) di `GPIO 16` (`CAPTURING`), LCD tampilkan `Menghitung... / Mohon tunggu`. |
 | 4. Capture & kirim | `esp32_cam.ino` → `server.py` | `GPIO 13` rising edge → tunggu `delay` exposure (default `150 ms`, bisa diubah lewat Serial) → buang 1 frame lama → ambil frame baru → **`POST /capture?cam=top`** (JPEG). |
 | 5. Inferensi uang | `server.py` + `ai/money/predict.py` | Simpan foto asli (`photos/top/`), jalankan `MoneyDetector.predict()`, simpan foto beranotasi (`hasil/top/`), catat `hasil/log.txt` & `hasil/latest.json`. Jika `cam == "top"`, naikkan `seq` dan (bila `status == "ok"`) tambahkan `total` ke `terkumpul` di `hasil/total.json`. |
-| 6. Tutup lubang & buang | `esp32_main.ino` | Setelah `CAPTURE_MS` (`1000 ms`), servo lubang (`GPIO 13`) **menutup** (`SLOT_CLOSE = 0°`), lalu servo nampan (`GPIO 17`) **naik/miring** ke `TRAY_DUMP` (`90°`) selama `1000 ms` (`DUMPING`) agar uang turun ke brankas. `servoBusyUntil` diaktifkan agar getaran servo tidak diprediksi sebagai gangguan. |
-| 7. Kembali & buka lubang | `esp32_main.ino` | Nampan kembali rata ke `TRAY_FLAT` (`180°`) selama `700 ms` (`RETURNING`), lalu servo lubang **terbuka kembali** (`SLOT_OPEN = 23°`), perpanjang `servoBusyUntil` `800 ms`, matikan MOSFET LED, dan ukur jarak brankas lewat VL53L0X. |
+| 6. Tutup lubang & buang | `esp32_main.ino` | Setelah `CAPTURE_MS` (`1000 ms`), servo lubang (`GPIO 13`) **menutup** (`SLOT_CLOSE = 14°`). Setelah `400 ms` (`SLOT_MOVE_MS`), servo nampan (`GPIO 17`) **naik/miring** ke `TRAY_DUMP` (`90°`) selama `1000 ms` (`DUMPING`) agar uang turun ke brankas. `servoBusyUntil` diaktifkan agar getaran servo tidak diprediksi sebagai gangguan. |
+| 7. Kembali & buka lubang | `esp32_main.ino` | Nampan kembali rata ke `TRAY_FLAT` (`180°`) selama `700 ms` (`RETURNING`), lalu servo lubang **terbuka kembali** (`SLOT_OPEN = 0°`), perpanjang `servoBusyUntil` `800 ms`, matikan MOSFET LED, dan ukur jarak brankas lewat VL53L0X. |
 | 8. Tampil ke LCD | `esp32_main.ino` → `server.py` | Saat kembali `IDLE`, `serverTick()` polling **`GET /lcd`** tiap `700 ms` sampai `seq` berubah (timeout `15 s`). LCD tampilkan `Terima kasih! / Rp...` jika `ok`, atau `Terima kasih! / Semoga berkah` jika `ragu`/`kosong`/offline. |
 
 ### B. Jalur Keamanan Gerakan MPU6050 (`sampleMotion()` + `motionWindow()` + `mpuHttpWorker()` + `buzzerTick()`)
@@ -122,6 +131,15 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
      - `Terguling`: **bunyi terus**
    - `lcdTick()` menampilkan **`PERINGATAN! / Kotak <Kelas>`** saat kotak sedang `IDLE`.
 
+### C. Jalur Koin (`onCoin()` + `coinHttpWorker()`)
+
+1. Koin masuk lewat lubang sendiri. Modul CH-926 mengenalinya dan mengirim pulsa ke `GPIO 27`.
+2. ESP32 mencocokkan jumlah pulsa: 1 = Rp100, 2 = Rp200, 5 atau 6 = Rp500, 10 = Rp1.000. Jumlah lain tidak masuk total.
+3. LCD menampilkan nominalnya. Koin yang masuk dalam 5 detik dijumlahkan di layar.
+4. `coinHttpWorker` mengirim `POST /coin`. Kalau Wi-Fi atau server mati, koin antre di ESP32 dan dikirim lagi nanti. Antrean hilang kalau ESP32 restart.
+
+Koin tidak difoto dan tidak memakai AI.
+
 ---
 
 ## 6. Kontrak Endpoint HTTP (`server.py`, Port `8000`)
@@ -135,6 +153,11 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
 | `GET /mpu/latest` | Browser / integrasi lain | Kembalikan JSON prediksi MPU terakhir (`waktu`, `label`, `confidence`) |
 | `GET /dashboard.json` | Web UI `/` dan `dashboard.py` (tiap 1 detik) | Gabungan status MPU, 10 fitur terakhir, 15 riwayat, nominal uang, foto, & total terkumpul |
 | `GET /mpu/history` | `dashboard.py` (Streamlit) | Riwayat hingga 600 prediksi MPU beserta 10 fitur, untuk grafik historis |
+| `GET /donasi/history` | `dashboard.py`, `asisten.py` | Riwayat infak untuk grafik dan hitungan chatbot |
+| `GET /ragu`, `GET /ragu/foto` | `dashboard.py` | Daftar dan foto uang yang belum yakin terbaca |
+| `POST /admin/ragu/cek` | `dashboard.py` | Simpan nominal hasil cek pengurus, lalu tambahkan ke total |
+| `GET /admin/state` | `dashboard.py` | Status pengaturan alarm |
+| `POST /admin/buzzer/stop`, `POST /admin/buzzer/mute` | `dashboard.py` | Hentikan alarm yang berbunyi, atau matikan/nyalakan buzzer |
 | `GET /latest.jpg` & `/latest.json` | Web UI / dashboard | Foto terakhir & hasil deteksi uang terakhir |
 | `GET /` | Browser (`http://localhost:8000`) | Halaman monitor live AI Gerakan (MPU6050) + AI Nominal Uang |
 
@@ -146,7 +169,7 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
 |---|---|---|---|
 | Buzzer alarm | ESP32 Utama | `GPIO 4` | Output digital (`BUZZER_ACTIVE_LOW = false`) |
 | Sensor IR FC-51 | ESP32 Utama | `GPIO 5` | `INPUT_PULLUP`, interrupt `FALLING` |
-| Servo penutup lubang | ESP32 Utama | `GPIO 13` | PWM 50 Hz (`SLOT_OPEN = 23`, `SLOT_CLOSE = 0`), catu daya 5V 3A |
+| Servo penutup lubang | ESP32 Utama | `GPIO 13` | PWM 50 Hz (`SLOT_OPEN = 0`, `SLOT_CLOSE = 14`), catu daya 5V 3A |
 | MPU6050 (`0x68`), VL53L0X uang (`0x30`), VL53L0X koin (`0x31`), LCD 16x2 (`0x27`/`0x3F`) | ESP32 Utama | `SDA 21 / SCL 22` | Satu bus I2C |
 | XSHUT VL53L0X uang / koin | ESP32 Utama | `GPIO 26` / `GPIO 25` | Menyalakan kedua sensor satu per satu saat boot agar alamatnya bisa dibedakan |
 | CH-926 COIN | ESP32 Utama | `GPIO 27` | `INPUT_PULLUP`, interrupt; daya 12V, common GND |

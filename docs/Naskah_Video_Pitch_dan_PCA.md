@@ -1,5 +1,7 @@
 # Naskah Video Pitch dan PCA: TAKAMAS
 
+> **Arsip.** Draf lama. Naskah Stage 4 yang terbaru ada di Google Docs tim, dan nama produknya sekarang infaQu.
+
 Tim BesokKamis, UIN Syarif Hidayatullah Jakarta. Batas kirim: Senin, 11 Januari 2027, 23.59 WIB.
 
 Nama produk **TAKAMAS** (Kotak Amal Cerdas) masih sementara. Kalau berubah, ganti `NAMA` di `naskah.py`, lalu buat ulang dokumen dan animasinya. Judul proyek yang sudah terdaftar di panitia tidak ikut diubah.

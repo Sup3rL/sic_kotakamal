@@ -1,4 +1,4 @@
-# Asisten "Tanya Kotak Amal"
+# Asisten "Tanya infaQu"
 
 Pengurus bertanya dengan bahasa sehari-hari, misalnya "minggu lalu dapat berapa?", lalu mendapat angka dari
 catatan kotak. Logikanya ada di `asisten.py` dan siap dipanggil dari dashboard. **Dashboard belum memakainya.**
@@ -38,7 +38,7 @@ Tambahkan `import asisten` di atas `dashboard.py`, tempel fungsi ini di atas `ha
 ```python
 @st.fragment
 def bagian_tanya():
-    st.markdown("### Tanya Kotak Amal")
+    st.markdown("### Tanya infaQu")
     hasil = None
     for kolom, (tulisan, intent, periode) in zip(st.columns(len(asisten.TOMBOL_CEPAT)), asisten.TOMBOL_CEPAT):
         if kolom.button(tulisan, key=f"cepat_{intent}", width="stretch"):
