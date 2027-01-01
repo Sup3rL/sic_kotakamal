@@ -36,6 +36,7 @@ sic_kotakamal/
 ├── docs/                          # panduan, alur data, laporan, dan guideline
 ├── server.py          # server AI: terima foto + deteksi otomatis
 ├── dashboard.py       # dashboard Streamlit (data live dari server.py)
+├── asisten.py         # tanya jawab catatan kotak lewat Gemini, belum dipasang ke dashboard (lihat ASISTEN.md)
 ├── ai/
 │   ├── money/
 │   │   ├── predict.py  # deteksi uang dari foto

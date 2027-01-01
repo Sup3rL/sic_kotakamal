@@ -13,6 +13,7 @@ Baca [Konteks.md](Konteks.md) untuk desain dan status proyek, [README.md](README
 - `ai/mpu6050/predict.py`: loader dan fungsi inferensi MPU6050 yang dipakai endpoint HTTP server.
 - `ai/mpu6050/models/`: model MPU6050 dan laporan evaluasi.
 - `dashboard.py`: dashboard Streamlit; membaca data live dari `server.py` (`/dashboard.json`, `/mpu/history`).
+- `asisten.py`: tanya jawab catatan kotak; Gemini hanya memilih intent dan periode, angka dihitung Python. Belum dipasang ke dashboard. Panduan: `docs/ASISTEN.md`, uji: `scripts/uji_asisten.py`.
 - `scripts/uji_skenario.py`: uji skenario end-to-end bagian H, hasil ke `docs/hasil_uji/`.
 - `firmware/*/wifi_setup.h`: portal Wi-Fi + alamat server dari HP (WiFiManager); kedua salinan harus identik.
 - `firmware/*/secrets.h`: nilai awal Wi-Fi dan alamat server (git-ignored; template `secrets.example.h`).

@@ -29,9 +29,10 @@ firmware/
   */wifi_setup.h            Atur Wi-Fi + alamat server dari HP (WiFiManager); isi kedua salinan harus sama
   */secrets.example.h       Template Wi-Fi + alamat server; salin ke secrets.h (tidak di-commit)
 photos/                    Foto kamera
-scripts/                   record.py, clean_data.py, uji_skenario.py, dan utilitas CSV
+scripts/                   record.py, clean_data.py, uji_skenario.py, uji_asisten.py, dan utilitas CSV
 server.py                  Server deteksi uang + klasifikasi MPU melalui HTTP
 dashboard.py               Dashboard Streamlit (data live dari server.py)
+asisten.py                 Tanya jawab catatan kotak lewat Gemini, siap dipasang ke dashboard (docs/ASISTEN.md)
 hasil/                     Output server (log, total, foto berkotak); dibuat otomatis, tidak di-commit
 ```
 
@@ -105,6 +106,7 @@ Foto masjid sendiri bisa dipakai sebagai banner: simpan sebagai `assets/masjid.j
 ## Panduan
 
 - Panduan menjalankan sistem: [docs/HOW_TO_USE.md](docs/HOW_TO_USE.md)
+- Chatbot "Tanya Kotak Amal": [panduan](docs/ASISTEN.md), [panduan pemasangan untuk AI coding](docs/chatbot.md)
 - Draf laporan akhir SIC: [docs/Laporan_Akhir_Smart_Kotak_Amal.docx](docs/Laporan_Akhir_Smart_Kotak_Amal.docx) (bagian bertanda kuning diisi tim)
 - Skema rangkaian: [docs/Skema_Rangkaian.png](docs/Skema_Rangkaian.png) · naskah video: [demo](docs/Naskah_Video_Demo.md), [dashboard](docs/Naskah_Video_Dashboard.md)
 - Uji skenario bagian H: `scripts/uji_skenario.py` (lihat HOW_TO_USE bagian 7b)
