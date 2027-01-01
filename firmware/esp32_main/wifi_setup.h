@@ -6,9 +6,11 @@
  *   1. what was saved from the phone page (stays after a restart or a new flash)
  *   2. otherwise the values in secrets.h (optional: without that file the page opens at boot)
  *
- * The setup page opens by itself when there is no Wi-Fi for a while, or on request (Serial command or
- * button). It closes after PORTAL_S seconds and the saved Wi-Fi is tried again, so a router that was
- * only restarting is picked up without anybody touching the box.
+ * Once a Wi-Fi is set, the board keeps retrying it (every WIFI_RETRY_MS) and does not open the setup page
+ * by itself: the page switches the Wi-Fi client off, so after a power cut it would only delay the
+ * reconnect. Open it with the button or the Serial command. Exceptions: no Wi-Fi set at all (opens at
+ * boot), and a board without a button that never got online since boot (opens after PORTAL_BOOT_MS).
+ * The page closes after PORTAL_S seconds and the saved Wi-Fi is tried again.
  *
  * Define PORTAL_NAME and PORTAL_BUTTON (-1 = none) before including this file.
  */
@@ -35,8 +37,7 @@
 static_assert(sizeof(SECRET_PORTAL_PASS) >= 9, "SECRET_PORTAL_PASS needs at least 8 characters");
 
 const uint32_t WIFI_RETRY_MS      = 15000;   // try the known Wi-Fi again this often
-const uint32_t PORTAL_BOOT_MS     = 60000;   // never connected since boot: open the page after this long
-const uint32_t PORTAL_LOST_MS     = 300000;  // worked before, then lost: wait longer (router restarting?)
+const uint32_t PORTAL_BOOT_MS     = 300000;  // no button + never connected since boot: open the page after this long
 const uint32_t PORTAL_S           = 120;     // page closes after this long without a visitor
 const uint32_t PORTAL_HOLD_MS     = 3000;    // hold the button this long to open the page
 
@@ -164,8 +165,8 @@ void wifiSetupTick(bool idle) {
 
   bool open = netWantPortal;
   if (!conn && !open) {
-    uint32_t wait = !wifiHasCredentials() ? 0 : netEverConnected ? PORTAL_LOST_MS : PORTAL_BOOT_MS;
-    open = now - netOfflineSince >= wait;
+    if (!wifiHasCredentials()) open = true;
+    else open = PORTAL_BUTTON < 0 && !netEverConnected && now - netOfflineSince >= PORTAL_BOOT_MS;
   }
   if (open && idle) {
     serverParam.setValue(serverUrl, 63);

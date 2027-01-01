@@ -122,8 +122,9 @@ IP laptop bisa berubah jika ganti jaringan/restart. Atur ulang **kedua** ESP lew
 | ESP32 utama | `KotakAmal-Utama` | tahan tombol **BOOT** 3 detik, atau ketik `w` di Serial Monitor |
 | ESP32-CAM | `KotakAmal-Kamera` | ketik `wifi` di Serial Monitor |
 
-1. Portal terbuka sendiri jika Wi-Fi belum diatur, jika 1 menit setelah menyala belum tersambung, atau
-   jika koneksi yang tadinya jalan putus selama 5 menit. Jika tidak, buka secara manual.
+1. Portal terbuka sendiri jika Wi-Fi belum pernah diatur. Kalau sudah diatur, ESP32 utama hanya mencoba
+   tersambung lagi tiap 15 detik, jadi buka portalnya secara manual. ESP32-CAM tidak punya tombol, jadi portalnya
+   juga terbuka sendiri jika 5 menit setelah menyala belum pernah tersambung.
 2. Di HP, sambungkan ke Wi-Fi portal. Password-nya `SECRET_PORTAL_PASS` (tanpa diisi: `kotakamal`).
 3. Buka `http://192.168.4.1` jika halamannya tidak muncul sendiri, lalu pilih **Configure WiFi**.
 4. Pilih Wi-Fi (2.4 GHz), isi password dan alamat server. IP saja cukup, mis. `192.168.1.10`. Jika hanya
@@ -335,10 +336,29 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
   - `d` / `g` — miringkan nampan servo sekali / toggle servo penutup lubang (GPIO 13)
   - `b` / `l` — uji buzzer (GPIO 4) / nyala-matikan MOSFET LED
   - `i` / `v` / `m` — cek IR / toggle live kedua VL53L0X / toggle live MPU6050
+  - `u` — status listrik dan perkiraan tegangan rel 5V (GPIO 34)
   - `k` — mulai/akhiri uji koin CH-926 (lihat bagian Koin di bawah)
   - angka (mis. `150`) — gerakkan servo nampan (`GPIO 17`) ke sudut tertentu
   - `w` / `x` — buka portal Wi-Fi / hapus Wi-Fi yang tersimpan dari HP
   - `f` / `r` — toggle stream `[FEAT]` / `[RAW]` (dipakai otomatis oleh `scripts/record.py`)
+
+### Deteksi listrik putus (GPIO 34)
+
+```
+LM2596 #2 OUT+ (5V) ── R1 10k ──┬── GPIO 34
+                                └── R2 10k ── R3 10k ── GND (disatukan)
+```
+
+- Dengan rel 5V, GPIO 34 menerima sekitar 3,3V. Jangan sambungkan 5V langsung ke pin ini, dan R2/R3 wajib terpasang.
+- Listrik putus: buzzer berbunyi tiga kali, LCD `LISTRIK PUTUS / Mode baterai`, dan donasi uang kertas dijeda karena
+  kamera, LED, IR, dan servo tidak mendapat daya.
+- Listrik kembali: LCD `Listrik kembali / Mohon tunggu...` sekitar 8 detik (kamera menyala dulu), lalu siklus yang
+  terpotong dilanjutkan. Kalau foto sudah sempat dipicu, nampan hanya dikosongkan supaya uang tidak terhitung dua kali.
+- ESP32 yang hanya hidup dari USB (adaptor mati) juga terbaca sebagai listrik putus.
+- Kalau tegangan sempat turun saat UPS berpindah ke baterai, MPU6050, VL53L0X, dan LCD dipulihkan otomatis tanpa
+  restart. Serial Monitor menampilkan `LOST` lalu `working again`. Kalau yang muncul `[BOOT] ... BROWNOUT`, ESP32-nya
+  ikut mati: pasang kapasitor 1000–2200 µF di output 5V UPS dekat ESP32, atau ganti modul UPS.
+- Alarm gerakan masih memerlukan Wi-Fi dan `server.py`. Kalau router atau laptop ikut mati, alarm gerakan tidak bekerja.
 
 ### Koin (CH-926) dan dua VL53L0X
 

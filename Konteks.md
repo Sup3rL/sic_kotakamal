@@ -77,7 +77,7 @@ menghitung uang; alarm gerakan adalah pendukung.
 | Komponen | Pin / catatan |
 |---|---|
 | IR FC-51 (uang masuk) | GPIO 5, interrupt `FALLING` |
-| Buzzer | GPIO 4 |
+| Buzzer SFM-27 (aktif, 3–24V) | GPIO 4 |
 | Servo nampan MG996R | GPIO 17 (daya dari rel 5V 3A, bukan dari ESP32) |
 | Servo penutup celah | GPIO 13 |
 | MOSFET D4184 → LED ruang baca | GPIO 18 |
@@ -85,8 +85,9 @@ menghitung uang; alarm gerakan adalah pendukung.
 | MPU6050 (0x68), VL53L0X uang (0x30), VL53L0X koin (0x31), LCD 16x2 I2C (0x27/0x3F) | Satu bus: SDA 21, SCL 22 |
 | XSHUT VL53L0X uang / koin | GPIO 26 / GPIO 25 (kedua sensor dinyalakan satu per satu saat boot agar alamatnya bisa dibedakan) |
 | CH-926 COIN (pulsa) | GPIO 27; daya CH-926 12V, GND disatukan |
+| Detektor listrik putus | GPIO 34 (ADC): OUT+ LM2596 #2 (5V) → 10k → GPIO 34 → 10k → 10k → GND |
 | ESP32-CAM | AI-Thinker, JPEG VGA 640×480, `CAM_NAME = "top"`; setelan kamera (brightness, exposure, flip, dll.) diubah lewat Serial dan disimpan di flash |
-| Daya | Adaptor 5V 3A; CH-926 memakai 12V. Baterai cadangan masuk naskah Stage 4, tetapi belum ada rangkaiannya di repo |
+| Daya | Adaptor 12V 8A → tiga LM2596 (5V): #1 servo MG996R, #2 kamera/LED/IR/SG90, #3 input UPS 18650. UPS memberi daya ESP32 utama, LCD, dan buzzer. CH-926 langsung 12V |
 
 Skema rangkaian: `docs/Skema_Rangkaian.svg` / `.png`.
 Laptop: RTX 2050 (4 GB VRAM), RAM 24 GB.

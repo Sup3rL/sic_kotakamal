@@ -126,8 +126,8 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
    - `parseMpuResponse()` + `updateMpuAlarmFromPrediction()` membutuhkan **2 jendela berturut-turut** (`MPU_CONFIRM_COUNT = 2`) dengan `confidence >= 0.65` untuk mengaktifkan alarm, dan 2 kali `Normal` berturut-turut untuk mematikannya (plus timeout `10 s` jika server berhenti merespons).
    - `buzzerTick()` menggerakkan **Buzzer (`GPIO 4`)** tanpa blocking:
      - `Normal`: **OFF**
-     - `Diguncang`: beep cepat (`120 ms` ON / `120 ms` OFF)
-     - `Diangkat`: beep tegas berulang (`350 ms` ON / `200 ms` OFF)
+     - `Diguncang`: beep cepat (`200 ms` ON / `80 ms` OFF)
+     - `Diangkat`: beep tegas berulang (`700 ms` ON / `200 ms` OFF)
      - `Terguling`: **bunyi terus**
    - `lcdTick()` menampilkan **`PERINGATAN! / Kotak <Kelas>`** saat kotak sedang `IDLE`.
 
@@ -167,12 +167,13 @@ Koin tidak difoto dan tidak memakai AI.
 
 | Komponen | Board | Pin | Catatan |
 |---|---|---|---|
-| Buzzer alarm | ESP32 Utama | `GPIO 4` | Output digital (`BUZZER_ACTIVE_LOW = false`) |
+| Buzzer alarm (SFM-27) | ESP32 Utama | `GPIO 4` | Output digital (`BUZZER_ACTIVE_LOW = false`) |
 | Sensor IR FC-51 | ESP32 Utama | `GPIO 5` | `INPUT_PULLUP`, interrupt `FALLING` |
 | Servo penutup lubang | ESP32 Utama | `GPIO 13` | PWM 50 Hz (`SLOT_OPEN = 0`, `SLOT_CLOSE = 14`), catu daya 5V 3A |
 | MPU6050 (`0x68`), VL53L0X uang (`0x30`), VL53L0X koin (`0x31`), LCD 16x2 (`0x27`/`0x3F`) | ESP32 Utama | `SDA 21 / SCL 22` | Satu bus I2C |
 | XSHUT VL53L0X uang / koin | ESP32 Utama | `GPIO 26` / `GPIO 25` | Menyalakan kedua sensor satu per satu saat boot agar alamatnya bisa dibedakan |
 | CH-926 COIN | ESP32 Utama | `GPIO 27` | `INPUT_PULLUP`, interrupt; daya 12V, common GND |
+| Detektor listrik putus | ESP32 Utama | `GPIO 34` | ADC; rel 5V LM2596 #2 lewat pembagi 10k / (10k + 10k), 5V terbaca 3,3V |
 | Trigger ke kamera | ESP32 Utama → CAM | `GPIO 16 → GPIO 13` | Wajib common GND |
 | Servo nampan MG996R | ESP32 Utama | `GPIO 17` | PWM 50 Hz (`TRAY_FLAT = 180`, `TRAY_DUMP = 90`), catu daya 5V 3A |
 | MOSFET LED ruang baca | ESP32 Utama | `GPIO 18` | `MOSFET_ACTIVE_LOW = false` |

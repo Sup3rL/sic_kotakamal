@@ -17,7 +17,7 @@
  * The LCD works without Wi-Fi too: then it shows the steps and "Terima kasih!" without an amount.
  * The MPU6050 is read the whole time (50 Hz) and summarised once per second. The 10 features are
  * posted over Wi-Fi to server.py for Random Forest inference, and the buzzer + LCD react to the
- * predicted motion class (Normal / Diguncang / Diangkat / Terguling). The server reply also carries
+ * predicted motion class (Normal / Diguncang / Diangkat / Terguling). The server reply also carriesv
  * a buzzer command from the dashboard's Panel Pengurus: "stop" clears the current alarm (it rings
  * again only if the box keeps moving), "mute" keeps the buzzer silent while the dashboard has it
  * switched off. The fullness (%) of both storages rides along in the same POST. Type "f" to print those rows
@@ -29,7 +29,7 @@
  *
  * Wiring:
  *   IR FC-51 OUT          -> GPIO 5    (VCC 3V3, GND)
- *   Buzzer                -> GPIO 4    (VCC, GND)
+ *   Buzzer SFM-27 (active)-> GPIO 4    (GPIO 4 gives 3.3V at most; full volume needs 12V through a transistor)
  *   Slot-cover servo      -> GPIO 13   (5V 3A rail, closes slot while tray lifts)
  *   MOSFET D4184 PWM/TRIG -> GPIO 18   (shared GND; LED power in on VIN+/VIN-, LED strip on OUT+/OUT-)
  *   Trigger to ESP32-CAM  -> GPIO 16 -> IO13 on the camera (plus a shared GND)
@@ -40,6 +40,8 @@
  *                           (both XSHUT wires are required: both sensors start at address 0x29, so the
  *                           ESP32 wakes them one by one and gives each its own address)
  *   CH-926 COIN (pulse)   -> GPIO 27   (CH-926 switch on NO; power: its own 12V; its GND joined to the ESP32 GND)
+ *   Mains detector        -> GPIO 34   (LM2596 #2 OUT+ 5V -> 10k -> GPIO 34 -> 10k -> 10k -> shared GND: 5V reads
+ *                           as 3.3V. Never connect the 5V straight to the pin. The ESP32 itself runs from the UPS)
  *   LCD 16x2 + I2C backpack (PCF8574) -> same SDA 21 / SCL 22, VCC 5V, GND
  *                           (address 0x27 or 0x3F is found automatically; turn the blue
  *                            potentiometer on the back if the screen is blank or shows only blocks)
@@ -54,6 +56,7 @@
  *   k = coin test on/off: pulse details per coin + a tally; test coins are NOT sent to server.py
  *   t = LCD test (shows a fake "Rp10.000" thank-you screen)
  *   w = open the Wi-Fi setup page (or hold the BOOT button 3 s)      x = forget the saved Wi-Fi
+ *   u = mains power state + measured 5V rail
  *   a number (e.g. 150) = move the tray servo there.
  * record.py turns f and r on by itself (close the Serial Monitor first). While f or r is on, HTTP
  * polling and MPU inference are paused so dataset capture stays isolated from network work.
@@ -105,6 +108,7 @@ const int PIN_MOSFET     = 18;
 const int PIN_TRIGGER    = 16;
 const int PIN_SERVO      = 17;
 const int PIN_COIN       = 27;               // CH-926 COIN (pulse) output
+const int PIN_POWER      = 34;               // 5V rail of LM2596 #2 through a 10k / 20k divider (input-only pin)
 const int PIN_SDA = 21, PIN_SCL = 22;        // I2C bus shared by MPU6050, both VL53L0X and the LCD
 const int PIN_XSHUT_COIN = 25;               // XSHUT of the coin-storage VL53L0X
 const int PIN_XSHUT_NOTE = 26;               // XSHUT of the banknote-storage VL53L0X
@@ -128,9 +132,9 @@ const unsigned long SLOT_MOVE_MS   = 400;   // slot servo moves first, so both s
 const unsigned long TRIGGER_MS     = 200;   // trigger pulse length (the camera polls the pin)
 const unsigned long DUMP_HOLD_MS   = 1000;  // how long the tray stays tipped
 const unsigned long RETURN_MS      = 700;   // time for the tray to get back level before the LED goes off
-const int NOTE_EMPTY_MM = 180;              // calibrated: VL53L0X reading with an empty banknote storage
+const int NOTE_EMPTY_MM = 230;              // calibrated: VL53L0X reading with an empty banknote storage
 const int NOTE_FULL_MM  = 40;               // reading when the banknote storage is full
-const int COIN_EMPTY_MM = 180;              // CALIBRATE (type v): reading with an empty coin storage
+const int COIN_EMPTY_MM = 230;              // CALIBRATE (type v): reading with an empty coin storage
 const int COIN_FULL_MM  = 40;               // CALIBRATE: reading when the coin storage is full
 
 // Must match what the CH-926 was trained with (pulses per coin).
@@ -147,6 +151,11 @@ const unsigned long COIN_PULSE_MAX_MS = 250;// longer = wire fault or the CH-926
 const unsigned long COIN_GAP_MS       = 300;// no new pulse for this long = that coin is complete
 const unsigned long COIN_LCD_MS       = 5000;// coins within this time are added up on the LCD
 const unsigned long COIN_TEST_IDLE_MS = 300000;// coin test (k) switches itself off after this long without a coin
+const int POWER_LOST_MV = 3900;             // 5V rail below this = mains lost
+const int POWER_OK_MV   = 4300;             // rail must rise above this to count as back (in between: no change)
+const unsigned long POWER_LOST_MS  = 200;   // must stay low this long, so a servo dip is not a power cut
+const unsigned long POWER_OK_MS    = 1000;  // must stay good this long before mains counts as back
+const unsigned long POWER_READY_MS = 8000;  // then give the ESP32-CAM time to boot and join Wi-Fi
 const float MPU_CONF_MIN = 0.65f;           // minimum AI confidence to trigger alarm
 const uint8_t MPU_CONFIRM_COUNT = 2;        // consecutive windows needed to confirm/clear alarm
 const unsigned long ALARM_STALE_MS = 10000; // silence alarm if server stops responding
@@ -158,8 +167,12 @@ Vault coinVault("koin", 0x31, PIN_XSHUT_COIN, COIN_EMPTY_MM, COIN_FULL_MM);
 bool hasMpu = false;
 bool vlLive = false, mpuLive = false, featSerial = false, rawSerial = false;
 bool slotClosed = false;
+bool powerLost = false;                     // mains gone: only the UPS side (ESP32, LCD, buzzer, MPU) is alive
+bool powerSettling = false;                 // mains just came back: camera still booting
+unsigned long powerBeepUntil = 0;
 unsigned long servoBusyUntil = 0;
 State state = IDLE;
+bool waitResult = false;                     // waiting for the AI amount from server.py
 
 // ---------- IR (interrupt, so a fast coin is never missed) ----------
 volatile bool irHit = false;
@@ -383,9 +396,14 @@ void buzzerTick() {
     return;
   }
 
+  if (a == ALARM_NONE && nowMs < powerBeepUntil) {   // mains just lost: three short beeps
+    setBuzzerRaw((powerBeepUntil - nowMs) % 400 > 200);
+    return;
+  }
+
   switch (a) {
-    case ALARM_SHAKE: setBuzzerRaw((nowMs % 240) < 120); break;  // beep cepat
-    case ALARM_LIFT:  setBuzzerRaw((nowMs % 550) < 350); break;  // beep tegas berulang
+    case ALARM_SHAKE: setBuzzerRaw((nowMs % 280) < 200); break;  // beep cepat
+    case ALARM_LIFT:  setBuzzerRaw((nowMs % 900) < 700); break;  // beep tegas berulang
     case ALARM_TIP:   setBuzzerRaw(true); break;                 // bunyi terus
     default:          setBuzzerRaw(false); break;
   }
@@ -400,6 +418,25 @@ void triggerCamera() {
 
 // ---------- I2C helpers ----------
 bool i2cPresent(uint8_t addr) { Wire.beginTransmission(addr); return Wire.endTransmission() == 0; }
+
+// Restart the bus. A supply dip can leave a sensor halfway through a byte, holding SDA LOW; up to nine
+// clock pulses let it finish. Returns false if a line is still held LOW.
+bool i2cBusReset() {
+  Wire.end();
+  pinMode(PIN_SDA, INPUT_PULLUP);
+  digitalWrite(PIN_SCL, HIGH);
+  pinMode(PIN_SCL, OUTPUT_OPEN_DRAIN | PULLUP);
+  delayMicroseconds(10);
+  for (int i = 0; i < 9 && digitalRead(PIN_SDA) == LOW; i++) {
+    digitalWrite(PIN_SCL, LOW);  delayMicroseconds(10);
+    digitalWrite(PIN_SCL, HIGH); delayMicroseconds(10);
+  }
+  pinMode(PIN_SCL, INPUT_PULLUP);
+  delayMicroseconds(10);
+  bool free = digitalRead(PIN_SDA) == HIGH && digitalRead(PIN_SCL) == HIGH;
+  Wire.begin(PIN_SDA, PIN_SCL);
+  return free;
+}
 
 // ---------- VL53L0X x2 (banknote storage + coin storage) ----------
 // The sensors run in continuous mode (a new reading every VL_PERIOD_MS). vaultTick() only picks up a
@@ -520,6 +557,7 @@ bool mpuRead(float& ax, float& ay, float& az, float& gx, float& gy, float& gz) {
   if (Wire.requestFrom(MPU, (uint8_t)14) != 14) return false;
   int16_t r[7];
   for (int i = 0; i < 7; i++) r[i] = (Wire.read() << 8) | Wire.read();
+  if (r[0] == 0 && r[1] == 0 && r[2] == 0) return false;        // asleep: it lost power and reset itself
   ax = r[0] / 8192.0; ay = r[1] / 8192.0; az = r[2] / 8192.0;   // g
   gx = r[4] / 65.5;   gy = r[5] / 65.5;   gz = r[6] / 65.5;     // deg/s
   return true;
@@ -532,6 +570,7 @@ struct Window {
   float accMax = 0, accMin = 99, gyroMax = 0, gyroSum = 0;
 } win;
 unsigned long lastSample = 0, lastWindow = 0;
+int mpuFails = 0;                           // failed reads in a row
 
 struct MpuFeatureRow {
   float mean[3];
@@ -556,7 +595,8 @@ void sampleMotion() {
   if (!hasMpu || millis() - lastSample < 20) return;
   lastSample = millis();
   float ax, ay, az, gx, gy, gz;
-  if (!mpuRead(ax, ay, az, gx, gy, gz)) return;
+  if (!mpuRead(ax, ay, az, gx, gy, gz)) { mpuFails++; return; }   // i2cWatch() restarts it
+  mpuFails = 0;
   float a[3] = {ax, ay, az};
   for (int i = 0; i < 3; i++) { win.sum[i] += a[i]; win.sq[i] += a[i] * a[i]; }
   float mag = sqrtf(ax * ax + ay * ay + az * az);
@@ -646,6 +686,103 @@ void lcdBegin() {
   lcdShow("Kotak Amal", "Cerdas", 1500);
 }
 
+// Put the LCD back in 4-bit mode and redraw: a supply dip leaves it blank or showing garbage.
+// Much faster than lcd->init(), which waits more than a second.
+unsigned long lcdRefreshAt = 0;             // 0 = nothing planned
+void lcdRefresh() {
+  lcdRefreshAt = 0;
+  if (!lcd) return;
+  lcd->command(0x33); delay(5);             // 0x33 0x33 0x32 works from any state the LCD may be in
+  lcd->command(0x33); delay(1);
+  lcd->command(0x32); delay(1);
+  lcd->command(0x28);                       // 4-bit, 2 lines
+  lcd->command(0x0C);                       // display on, no cursor
+  lcd->command(0x06);                       // write left to right
+  lcd->command(0x01); delay(2);             // clear
+  lcd->backlight();
+  for (int row = 0; row < 2; row++) {
+    String text = lcdLine[row];
+    lcdLine[row] = "";
+    lcdPrint(row, text);
+  }
+}
+
+// ---------- I2C recovery ----------
+// A supply dip (UPS switching over) can reset the sensors or jam the bus while the ESP32 keeps running.
+// Without this the box would send no motion data until somebody restarts it.
+const int MPU_FAIL_MAX = 10;                       // this many failed reads in a row = sensor lost
+const unsigned long MPU_RETRY_MS    = 3000;
+const unsigned long VAULT_CHECK_MS  = 5000;        // are the VL53L0X still at their own address?
+const unsigned long VAULT_RETRY_MS  = 30000;       // a sensor that stays missing: try again this often
+
+// Call when a sensor is lost, BEFORE restarting anything: says why it went missing.
+void i2cDiagnose() {
+  bool sda = digitalRead(PIN_SDA), scl = digitalRead(PIN_SCL);
+  Serial.printf("[I2C]    SDA %s, SCL %s | servo %s, buzzer %s, mains %s\n", sda ? "HIGH" : "LOW", scl ? "HIGH" : "LOW",
+                millis() < servoBusyUntil ? "moving" : "still", buzzerOn ? "ON" : "off", powerLost ? "LOST" : "ok");
+  if (!sda || !scl) {
+    Serial.println("[I2C]    cause: bus held LOW (short, half-loose wire, or a module without power)");
+    return;
+  }
+  bool mpuHere = i2cPresent(MPU), mpuReset = false;
+  if (mpuHere) {
+    Wire.beginTransmission(MPU); Wire.write(0x6B);
+    if (Wire.endTransmission(false) == 0 && Wire.requestFrom(MPU, (uint8_t)1) == 1) mpuReset = Wire.read() & 0x40;
+  }
+  bool vlReset = i2cPresent(0x29);                 // back at the power-up address
+  Serial.printf("[I2C]    MPU %s, VL uang %s, VL koin %s, LCD %s%s\n",
+                !mpuHere ? "no answer" : mpuReset ? "was RESET" : "answers",
+                i2cPresent(noteVault.addr) ? "answers" : "no answer", i2cPresent(coinVault.addr) ? "answers" : "no answer",
+                lcdAddr && i2cPresent(lcdAddr) ? "answers" : "no answer", vlReset ? ", a VL53 was RESET (0x29)" : "");
+  if (mpuReset || vlReset) Serial.println("[I2C]    cause: the sensor lost its 3V3/GND for a moment (supply dip or loose power wire)");
+  else Serial.println("[I2C]    cause: no reset seen. A sensor with no answer = loose SDA/SCL/power wire; all answer = noise on the bus");
+}
+
+void i2cWatch() {
+  static unsigned long lastMpuTry = 0, lastVaultCheck = 0, lastVaultTry = 0;
+  unsigned long nowMs = millis();
+
+  if (hasMpu && mpuFails >= MPU_FAIL_MAX) {
+    hasMpu = false;
+    lastMpuTry = nowMs - MPU_RETRY_MS;             // first attempt right away
+    Serial.println("[MPU]    LOST (supply dip or loose wire?), restarting it");
+    i2cDiagnose();
+  }
+  if (state != IDLE) return;                       // never delay a donation
+
+  if (!hasMpu && nowMs - lastMpuTry >= MPU_RETRY_MS) {
+    lastMpuTry = nowMs;
+    bool busFree = i2cBusReset();
+    if (busFree && mpuBegin()) {
+      hasMpu = true;
+      mpuFails = 0;
+      win = Window();                              // no half-old window
+      lastWindow = lastSample = millis();
+      lcdRefreshAt = millis() | 1;                 // the LCD shares the supply: redraw it too
+      Serial.println("[MPU]    working again");
+    }
+  }
+
+  if (featSerial || rawSerial || waitResult || nowMs - lastVaultCheck < VAULT_CHECK_MS) return;
+  lastVaultCheck = nowMs;
+  bool lost = false;
+  for (Vault* v : {&noteVault, &coinVault}) {
+    if (!v->ok || i2cPresent(v->addr) || i2cPresent(v->addr)) continue;   // ask twice: one miss is noise
+    v->ok = false;
+    lost = true;
+    Serial.printf("[VL53]   %s: LOST, restarting it\n", v->name);
+  }
+  if (lost) i2cDiagnose();
+  if ((noteVault.ok && coinVault.ok) || (!lost && nowMs - lastVaultTry < VAULT_RETRY_MS)) return;
+  lastVaultTry = nowMs;
+  if (!i2cBusReset()) return;
+  // Only the failed ones: both off first, because each wakes up at 0x29.
+  for (Vault* v : {&noteVault, &coinVault}) if (!v->ok) vaultOff(*v);
+  delay(20);
+  for (Vault* v : {&noteVault, &coinVault})
+    if (!v->ok && vaultStart(*v)) Serial.printf("[VL53]   %s: working again\n", v->name);
+}
+
 void showThanks(const String& status, long total) {
   if (status == "ok" && total > 0) {        // AI is sure: show the amount
     lcdShow("Terima kasih!", rupiah(total), 6000);
@@ -659,7 +796,6 @@ void showThanks(const String& status, long total) {
 // ---------- Wi-Fi + AI result (server.py GET /lcd -> "seq;status;total;..."; the 4th field is not used here) ----------
 const unsigned long RESULT_TIMEOUT_MS = 15000;  // camera upload + AI; after this just say thank you
 long lastSeq = -1;
-bool waitResult = false;
 unsigned long resultDeadline = 0, nextPoll = 0, nextSync = 0;
 
 bool fetchLcd(long& seq, String& status, long& total) {
@@ -901,10 +1037,70 @@ void beginDump() {
   setState(CLOSING);
 }
 
+// ---------- Mains power detector (PIN_POWER) ----------
+// Without mains the camera, LED, IR and both servos are dead, so donations pause until it is back.
+int railMv() { return analogReadMilliVolts(PIN_POWER) * 3 / 2; }   // undo the 10k / 20k divider
+
+void powerBegin() {
+  powerLost = railMv() < POWER_LOST_MV;
+}
+
+void powerTick() {
+  static unsigned long lastRead = 0, changeSince = 0, backAt = 0;
+  static State cutDuring = IDLE;            // step that the power cut interrupted
+  unsigned long nowMs = millis();
+  if (nowMs - lastRead < 20) return;
+  lastRead = nowMs;
+
+  int mv = railMv();
+  bool changing = powerLost ? mv > POWER_OK_MV : mv < POWER_LOST_MV;
+  if (!changing) changeSince = 0;
+  else if (changeSince == 0) changeSince = nowMs;
+  else if (nowMs - changeSince >= (powerLost ? POWER_OK_MS : POWER_LOST_MS)) {
+    changeSince = 0;
+    powerLost = !powerLost;
+    lcdRefreshAt = (nowMs + 1000) | 1;      // the switch-over may have garbled the LCD
+    if (powerLost) {
+      Serial.printf("[POWER]  MAINS LOST (rail %d mV): running on the battery, donations paused\n", mv);
+      powerSettling = false;
+      powerBeepUntil = nowMs + 1200;
+      waitResult = false;                   // the camera is off: no result will come
+      if (state != IDLE) {
+        cutDuring = state;
+        tray.write(TRAY_FLAT);              // where the servos go when their power returns
+        setSlotClosed(false);
+        setState(IDLE);
+      }
+      setMosfet(false);
+      lcdShow("LISTRIK PUTUS", "Mode baterai", 0);
+    } else {
+      Serial.printf("[POWER]  mains is back (rail %d mV), waiting for the camera\n", mv);
+      powerSettling = true;
+      backAt = nowMs;
+      servoBusyUntil = nowMs + 1500;        // the servos may jump when power returns
+      lcdShow("Listrik kembali", "Mohon tunggu...", 0);
+    }
+  }
+
+  if (powerSettling && nowMs - backAt >= POWER_READY_MS) {
+    powerSettling = false;
+    takeIrHit();                            // the IR sensor switching off/on is not money
+    Serial.println("[POWER]  ready for donations again");
+    State cut = cutDuring;
+    cutDuring = IDLE;
+    if (state != IDLE) return;
+    // Money can still lie on the tray. Not photographed yet: redo the cycle. Otherwise only empty
+    // the tray, so the same money is never counted twice.
+    if (cut == COLLECTING) startCycle("continuing after the power cut");
+    else if (cut != IDLE) beginDump();
+  }
+}
+
 void donationFlow() {
   unsigned long dt = millis() - stateAt;
   switch (state) {
     case IDLE:
+      if (powerLost || powerSettling) { takeIrHit(); break; }  // IR has no power: its signal means nothing
       if (millis() < servoBusyUntil) { takeIrHit(); break; }   // our own servo can trip the IR: not money
       if (takeIrHit() && dt > 500) startCycle("money detected");
       break;
@@ -1003,9 +1199,12 @@ void serverTick() {
 
 // Idle screen: welcome text; warns on alarm or full vault.
 void lcdTick() {
+  if (lcdRefreshAt && (long)(millis() - lcdRefreshAt) >= 0 && state == IDLE) lcdRefresh();
   if (!lcd || state != IDLE || waitResult || millis() < lcdHoldUntil) return;
   MpuAlarm alarm = getActiveAlarm();
   if (alarm != ALARM_NONE) { lcdShow("PERINGATAN!", "Kotak " + String(alarmName(alarm)), 0); return; }
+  if (powerLost) { lcdShow("LISTRIK PUTUS", "Mode baterai", 0); return; }
+  if (powerSettling) { lcdShow("Listrik kembali", "Mohon tunggu...", 0); return; }
   if (coinTest) { lcdShow("TES KOIN", "Masukkan koin", 0); return; }
   if (noteVault.pct >= 90) { lcdShow("KOTAK PENUH", "Hubungi pengurus", 0); return; }
   if (coinVault.pct >= 90) { lcdShow("KOIN PENUH", "Hubungi pengurus", 0); return; }
@@ -1014,9 +1213,15 @@ void lcdTick() {
 }
 
 // ---------- Self-check ----------
+void reportPower() {                         // near 5V the ADC tops out, so "4700+" is a normal reading
+  Serial.printf("[POWER]  pin %d, 5V rail about %d mV: %s\n", PIN_POWER, railMv(),
+                powerLost ? "MAINS LOST, on battery  <- if the adapter is on, check the 10k divider and shared GND" : "mains OK");
+}
+
 void selfCheck(bool atBoot) {
   Serial.println("\n========== SELF-CHECK ==========");
   hasMpu = mpuBegin();                       // always wake it: it sleeps (reads 0) after losing power
+  mpuFails = 0;
   Serial.printf("[MPU]    %s\n", hasMpu ? "OK (I2C 0x68)" : "MISSING: check SDA 21 / SCL 22 / 3V3 / GND");
   for (Vault* v : {&noteVault, &coinVault}) if (v->ok && !i2cPresent(v->addr)) v->ok = false;
   if (atBoot || !noteVault.ok || !coinVault.ok) vaultBegin();
@@ -1030,6 +1235,7 @@ void selfCheck(bool atBoot) {
                 (digitalRead(PIN_COIN) == LOW) == COIN_ACTIVE_LOW
                   ? "ACTIVE  <- WARNING: should be idle. Check the CH-926 NO/NC switch (see COIN_ACTIVE_LOW), 12V, GND and wire" : "idle (OK)",
                 coinQueue ? (unsigned)uxQueueMessagesWaiting(coinQueue) : 0u);
+  reportPower();
   bool blocked = digitalRead(PIN_IR) == LOW;
   Serial.printf("[IR]     pin %d reads %s, passes counted: %lu%s\n", PIN_IR, blocked ? "BLOCKED" : "clear", irCount,
                 blocked ? "  <- WARNING: blocked with nothing in the funnel? turn the IR potentiometer" : "");
@@ -1047,7 +1253,7 @@ void selfCheck(bool atBoot) {
   else if (WiFi.status() == WL_CONNECTED)
     Serial.printf("[WIFI]   OK, IP %s, server %s, last seq %ld\n", WiFi.localIP().toString().c_str(), serverUrl, lastSeq);
   else Serial.printf("[WIFI]   not connected yet (2.4 GHz only). Type w to set it from a phone\n");
-  Serial.println("Commands: s n c p d g b l i v m k f r t w x, or a number = tray servo angle");
+  Serial.println("Commands: s n c p d g b l i u v m k f r t w x, or a number = tray servo angle");
   Serial.println("================================");
 }
 
@@ -1075,11 +1281,12 @@ void serialCommands() {
     setSlotClosed(!slotClosed);
   }
   if (c == 'b') {
-    buzzerTestUntil = millis() + 250;
-    Serial.println("[BUZZER] test beep (250 ms)");
+    buzzerTestUntil = millis() + 1000;
+    Serial.println("[BUZZER] test beep (1000 ms)");
   }
   if (c == 'l' && idle) setMosfet(!mosfetOn);
   if (c == 'i') Serial.printf("[IR]     now %s, passes counted: %lu\n", digitalRead(PIN_IR) == LOW ? "BLOCKED" : "clear", irCount);
+  if (c == 'u') reportPower();
   if (c == 'v') { vlLive = !vlLive; Serial.printf("[VL53]   live %s\n", vlLive ? "ON" : "OFF"); }
   if (c == 'm') { mpuLive = !mpuLive; Serial.printf("[MPU]    live %s\n", mpuLive ? "ON" : "OFF"); }
   if (c == 'f') { featSerial = !featSerial; Serial.printf("[FEAT] %s\n", featSerial ? "ON" : "OFF"); }
@@ -1113,9 +1320,11 @@ void setup() {
   pinMode(PIN_MOSFET, OUTPUT);
   digitalWrite(PIN_BUZZER, BUZZER_ACTIVE_LOW ? HIGH : LOW);
   pinMode(PIN_BUZZER, OUTPUT);
+  gpio_set_drive_capability((gpio_num_t)PIN_BUZZER, GPIO_DRIVE_CAP_3);   // strongest output: less voltage sag, louder SFM-27
   pinMode(PIN_TRIGGER, OUTPUT); digitalWrite(PIN_TRIGGER, LOW);
   pinMode(PIN_IR, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(PIN_IR), onIr, FALLING);
+  powerBegin();
 
   Wire.begin(PIN_SDA, PIN_SCL);
   tray.setPeriodHertz(50);
@@ -1136,12 +1345,14 @@ void setup() {
 }
 
 void loop() {
+  powerTick();
   donationFlow();
   coinTick();
   wifiSetupTick(state == IDLE && !waitResult && !featSerial && !rawSerial);
   serialCommands();
   sampleMotion();
   motionWindow();
+  i2cWatch();
   vaultLive();
   vaultTick(noteVault);
   vaultTick(coinVault);
