@@ -76,8 +76,8 @@ repo) dan folder `docs/`. Diperbarui 7 Desember 2026 sesuai isi kode di repo.
 | Servo penutup celah | GPIO 13 |
 | MOSFET D4184 → LED ruang baca | GPIO 18 |
 | Trigger ke ESP32-CAM | GPIO 16 → IO13 CAM (GND disatukan) |
-| MPU6050 (0x68), VL53L0X uang (0x30), VL53L0X koin (0x29), LCD 16x2 I2C (0x27/0x3F) | Satu bus: SDA 21, SCL 22 |
-| XSHUT VL53L0X koin | GPIO 25 (menahan sensor koin saat alamat sensor uang dipindah ke 0x30) |
+| MPU6050 (0x68), VL53L0X uang (0x30), VL53L0X koin (0x31), LCD 16x2 I2C (0x27/0x3F) | Satu bus: SDA 21, SCL 22 |
+| XSHUT VL53L0X uang / koin | GPIO 26 / GPIO 25 (kedua sensor dinyalakan satu per satu saat boot agar alamatnya bisa dibedakan) |
 | CH-926 COIN (pulsa) | GPIO 27; daya CH-926 12V, GND disatukan |
 | ESP32-CAM | AI-Thinker, JPEG VGA 640×480, `CAM_NAME = "top"`; setelan kamera (brightness, exposure, flip, dll.) diubah lewat Serial dan disimpan di flash |
 | Daya | Adaptor 5V 3A |
