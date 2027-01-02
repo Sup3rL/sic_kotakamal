@@ -1406,7 +1406,7 @@ def _alamat() -> str:
 
 
 def _skrip_cookie(isi: str | None) -> None:
-    """Tulis (isi) atau hapus (None) cookie "ingat HP ini". Isinya tanda tangan, bukan password."""
+    """Tulis (isi) atau hapus (None) cookie "ingat perangkat ini". Isinya tanda tangan, bukan password."""
     if isi:
         perintah = (f'document.cookie = "{COOKIE_PENGURUS}={isi}; Max-Age={kunci_pengurus.HARI_INGAT * 86400}; '
                     'Path=/; SameSite=Strict" + (location.protocol === "https:" ? "; Secure" : "");')
@@ -1471,36 +1471,42 @@ def halaman_masuk() -> None:
     if st.session_state.pop("pengurus_hapus_cookie", False):
         _skrip_cookie(None)
     with st.container(key="hal_masuk"):
-        st.markdown(f'<div class="kepala"><div class="logo"><img src="{G["ikon"]}" alt="">{html.escape(NAMA_KOTAK)}</div>'
+        st.markdown(f'<div class="kepala"><div class="logo"><img src="{G["ikon_terang"]}" alt="">{html.escape(NAMA_KOTAK)}</div>'
                     f'<div class="live">Khusus pengurus masjid</div></div>', unsafe_allow_html=True)
         hash_ = pengaturan_pengurus()["password_hash"]
-        if not hash_:
-            st.markdown('<div class="hero masuk"><p class="ey">Dashboard pengurus</p><h1>Login pengurus belum diatur</h1>'
-                        '<p>Buat password sekali di laptop, lalu nyalakan ulang dashboard. Sampai saat itu dashboard '
-                        'ini tidak bisa dibuka.</p></div>', unsafe_allow_html=True)
-            with st.container(key="kotak_masuk"):
+        with st.container(key="masuk_panel"):
+            sisi, isi = st.columns([1.05, 1], gap=None)
+        with sisi, st.container(key="masuk_sisi"):
+            st.markdown('<div class="masuk-sisi"><p class="ey">Dashboard pengurus</p>'
+                        '<div class="masuk-judul">Kelola kotak amal masjid dari satu tempat</div>'
+                        '<p>Pantau keamanan kotak, isi kotak, dan buku kas infak.</p></div>', unsafe_allow_html=True)
+        with isi, st.container(key="kotak_masuk"):
+            if not hash_:
+                st.markdown('<div class="masuk-kepala"><div class="masuk-h">Login pengurus belum diatur</div>'
+                            '<p class="masuk-ket">Buat password sekali di laptop, lalu nyalakan ulang dashboard. '
+                            'Sampai saat itu dashboard ini tidak bisa dibuka.</p></div>', unsafe_allow_html=True)
                 st.markdown('<p class="masuk-ket">Jalankan dari folder proyek:</p>', unsafe_allow_html=True)
                 st.code(r"ai\.venv\Scripts\python scripts\atur_password.py", language=None)
                 st.markdown('<p class="masuk-ket">Di Streamlit Cloud: isi bagian <b>[pengurus]</b> di Settings &gt; '
                             'Secrets.</p>', unsafe_allow_html=True)
-        else:
-            st.markdown('<div class="hero masuk"><p class="ey">Dashboard pengurus</p><h1>Masuk untuk mengelola kotak amal</h1>'
-                        '<p>Masukkan password pengurus. Laporan untuk jemaah tetap bisa dibuka tanpa login.</p></div>',
-                        unsafe_allow_html=True)
-            with st.container(key="kotak_masuk"), st.form("form_masuk", border=False, enter_to_submit=True):
-                sisa = _percobaan().get(_alamat(), (0, 0.0))[1] - datetime.now().timestamp()
-                st.text_input("Password pengurus", type="password", key="masuk_password", autocomplete="current-password",
-                              disabled=sisa > 0)
-                st.checkbox("Ingat HP ini selama 30 hari", value=True, key="masuk_ingat",
-                            help="Jangan dicentang di HP pinjaman. Bisa keluar lagi lewat Detail teknis.")
-                st.form_submit_button("Masuk", type="primary", width="stretch", on_click=_coba_masuk,
-                                      icon=":material/login:", disabled=sisa > 0)
-                if sisa > 0:
-                    st.markdown(f'<p class="masuk-galat">Terlalu banyak percobaan. Coba lagi dalam '
-                                f'{max(1, math.ceil(sisa / 60))} menit.</p>', unsafe_allow_html=True)
-                elif st.session_state.get("masuk_galat"):
-                    st.markdown(f'<p class="masuk-galat">{html.escape(st.session_state["masuk_galat"])}</p>',
-                                unsafe_allow_html=True)
+            else:
+                st.markdown('<div class="masuk-kepala"><div class="masuk-h">Masuk</div>'
+                            '<p class="masuk-ket">Khusus pengurus masjid. Pakai password yang dibagikan DKM.</p></div>',
+                            unsafe_allow_html=True)
+                with st.form("form_masuk", border=False, enter_to_submit=True):
+                    sisa = _percobaan().get(_alamat(), (0, 0.0))[1] - datetime.now().timestamp()
+                    st.text_input("Password pengurus", type="password", key="masuk_password",
+                                  autocomplete="current-password", disabled=sisa > 0)
+                    st.checkbox("Ingat perangkat ini selama 30 hari", value=True, key="masuk_ingat",
+                                help="Jangan dicentang di perangkat pinjaman atau umum. Bisa keluar lagi lewat Detail teknis.")
+                    st.form_submit_button("Masuk", type="primary", width="stretch", on_click=_coba_masuk,
+                                          icon=":material/login:", disabled=sisa > 0)
+                    if sisa > 0:
+                        st.markdown(f'<p class="masuk-galat">Terlalu banyak percobaan. Coba lagi dalam '
+                                    f'{max(1, math.ceil(sisa / 60))} menit.</p>', unsafe_allow_html=True)
+                    elif st.session_state.get("masuk_galat"):
+                        st.markdown(f'<p class="masuk-galat">{html.escape(st.session_state["masuk_galat"])}</p>',
+                                    unsafe_allow_html=True)
         st.markdown(f'<div class="kaki"><div class="adegan" role="img" aria-label="Ilustrasi jemaah berjalan ke masjid dan beramal"></div>'
                     f'<div class="fi"><b>Kotak Amal Cerdas</b><span class="garis"></span>{G["besokkamis"]}</div></div>',
                     unsafe_allow_html=True)
@@ -1512,7 +1518,7 @@ def halaman_utama():
     if not sudah_masuk():
         halaman_masuk()
         return
-    if "pengurus_cookie_baru" in st.session_state:        # baru login dengan "Ingat HP ini"
+    if "pengurus_cookie_baru" in st.session_state:        # baru login dengan "Ingat perangkat ini"
         _skrip_cookie(st.session_state.pop("pengurus_cookie_baru"))
     if st.session_state.get("halaman", st.query_params.get("hal", "utama")) == "tanya":
         halaman_tanya()
@@ -1717,7 +1723,7 @@ def detail_teknis():
         st.select_slider("Perbarui tampilan setiap (detik)", options=[1, 2, 3, 5, 10], value=2, key="refresh")
         st.text_input("Alamat server kotak", SERVER_DEFAULT, key="server",
                       help="Isi dengan alamat yang ditampilkan server.py saat dijalankan.")
-        st.button("Keluar dari HP ini", key="btn_keluar", icon=":material/logout:", width="stretch", on_click=keluar,
+        st.button("Keluar dari perangkat ini", key="btn_keluar", icon=":material/logout:", width="stretch", on_click=keluar,
                   help="Untuk HP pinjaman: dashboard minta password lagi.")
 
 

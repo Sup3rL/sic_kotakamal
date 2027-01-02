@@ -62,7 +62,7 @@ def gambar() -> dict:
 <circle cx="0" cy="120" r="2.2"/><circle cx="120" cy="120" r="2.2"/></g></svg>"""
     pola_gelap = pola.replace(f'stroke="{HIJAU}"', 'stroke="#5FA383"').replace('opacity=".13"', 'opacity=".12"')
     return {"hero": _file_statis("hero.svg", svg_hero()), "footer": _file_statis("footer.svg", svg_footer()), "pola": _uri(pola),
-            "pola_gelap": _uri(pola_gelap), "ikon": _uri(ikon_kotak()), "besokkamis": logo_besokkamis()}
+            "pola_gelap": _uri(pola_gelap), "ikon": _uri(ikon_kotak()), "ikon_terang": _uri(ikon_kotak(warna="#F1E7CC", emas="#0E3B2E", gelap="#2F6B52")), "besokkamis": logo_besokkamis()}
 
 
 def kotak_isi(pct: int | None, warna: str) -> str:
@@ -154,18 +154,66 @@ def css(G: dict) -> str:
                          url('{G["hero"]}') 74% bottom / auto var(--gb) no-repeat, {ZAMRUD}; }}
   }}
 
-  /* halaman login pengurus (dashboard.py halaman_masuk): banner masjid yang sama, kotak password di bawahnya */
-  .hero.masuk {{ min-height: clamp(240px, 17vw, 320px); }}
-  .hero.masuk h1 {{ font-family: {FONT_JUDUL} !important; font-weight: 500 !important; color: #fff !important;
-                    font-size: clamp(1.9rem, 4.6vw, 3rem) !important; line-height: 1.12 !important; margin: .3rem 0 .5rem !important;
-                    padding: 0 !important; max-width: 16ch; }}
-  .hero.masuk p:not(.ey) {{ color: #CFE3D7; max-width: 44ch; margin: 0; }}
-  .st-key-kotak_masuk {{ max-width: 440px; margin: -2.4rem auto 0; position: relative; z-index: 1; background: #fff;
-                         border: 1px solid var(--garis); border-radius: 18px; padding: 1.3rem 1.4rem 1.1rem;
-                         box-shadow: 0 14px 34px -22px rgba(14,59,46,.45); }}
-  @media (max-width: 900px) {{ .st-key-kotak_masuk {{ margin-top: 1rem; }} }}
+  /* halaman login pengurus (dashboard.py halaman_masuk): satu panel, kiri banner masjid, kanan formulir.
+     Di HP dan tablet tegak banner pindah ke atas formulir. Tidak ada yang saling menumpuk. */
+  .st-key-masuk_panel {{ max-width: 1060px; width: 100%; margin: clamp(1.2rem, 3vw, 2.2rem) auto 0; background: #fff;
+                         border: 1px solid var(--garis); border-radius: 22px; overflow: hidden;
+                         box-shadow: 0 18px 40px -28px rgba(14,59,46,.5); }}
+  .st-key-masuk_panel [data-testid="stHorizontalBlock"] {{ gap: 0 !important; align-items: stretch; flex-wrap: nowrap; }}
+  .st-key-masuk_panel [data-testid="stColumn"] {{ display: flex; flex-direction: column; }}
+  .st-key-masuk_sisi {{ flex: 1; gap: 0; min-height: 100%; }}
+  .st-key-masuk_panel [data-testid="stColumn"] > [data-testid="stVerticalBlock"],
+  .st-key-masuk_panel [data-testid="stColumn"] > [data-testid="stVerticalBlock"] > [data-testid="stLayoutWrapper"] {{ flex: 1 1 auto; }}
+  .masuk-sisi {{ --gb: clamp(190px, 46%, 300px); height: 100%; min-height: 460px; box-sizing: border-box; color: #fff;
+                 padding: clamp(1.5rem, 3.4vw, 2.6rem) clamp(1.4rem, 3.4vw, 2.6rem) var(--gb);
+                 background: linear-gradient(180deg, {ZAMRUD} 0%, {ZAMRUD} calc(100% - var(--gb)),
+                             rgba(14,59,46,0) calc(100% - var(--gb) * .45)),
+                             url('{G["hero"]}') 78% bottom / auto var(--gb) no-repeat, {ZAMRUD}; }}
+  .masuk-sisi .ey {{ color: #BFD6C9; font-size: .98rem; margin: 0; }}
+  .masuk-judul {{ font-family: {FONT_JUDUL}; font-weight: 500; color: #fff; font-size: clamp(1.8rem, 3.2vw, 2.6rem);
+                  line-height: 1.12; margin: .35rem 0 .7rem; max-width: 15ch; }}
+  .masuk-sisi p:not(.ey) {{ color: #CFE3D7; max-width: 40ch; margin: 0; }}
+  .st-key-kotak_masuk {{ flex: 1; justify-content: center; padding: clamp(1.5rem, 4vw, 3rem) clamp(1.3rem, 4vw, 3.2rem); }}
+  .st-key-kotak_masuk > div {{ width: 100%; max-width: 380px; margin: 0 auto; }}
+  [data-testid="stLayoutWrapper"]:has(> .st-key-kotak_masuk), [data-testid="stLayoutWrapper"]:has(> .st-key-masuk_sisi) {{ flex: 1 1 auto; }}   /* formulir di tengah tinggi panel */
+  .masuk-h {{ font-family: {FONT_JUDUL}; font-weight: 600; color: {TEKS}; font-size: clamp(1.6rem, 2.6vw, 2rem); line-height: 1.15; }}
+  .masuk-kepala .masuk-ket {{ margin: .35rem 0 1rem; }}
   .st-key-kotak_masuk [data-testid="stForm"] {{ border: 0; padding: 0; }}
   .st-key-kotak_masuk button[kind="primaryFormSubmit"] {{ min-height: 2.9rem; }}
+  @media (max-width: 900px) {{
+    .st-key-masuk_panel [data-testid="stHorizontalBlock"] {{ flex-direction: column; }}
+    .st-key-masuk_panel [data-testid="stColumn"] {{ width: 100% !important; flex: 1 1 auto !important; min-width: 0; }}
+    .masuk-sisi {{ --gb: clamp(150px, 38vw, 230px); min-height: 0; }}
+    .masuk-judul {{ max-width: 20ch; }}
+    .st-key-kotak_masuk {{ padding-top: 1.9rem; padding-bottom: 2rem; }}
+  }}
+  /* Halaman login: latar gelap supaya perhatian ke kotak login, kotak besar tepat di tengah layar.
+     Ilustrasi footer tidak dipakai di sini, hanya baris nama di bawah. */
+  .stApp:has(.st-key-hal_masuk) {{ background: url('{G["pola_gelap"]}') repeat, #0A2A21; }}
+  .st-key-hal_masuk {{ min-height: calc(100dvh - .4rem); gap: 0; }}
+  .st-key-hal_masuk > [data-testid="stLayoutWrapper"]:has(> .st-key-masuk_panel) {{ margin-block: auto; padding: clamp(1.2rem, 4vh, 2.5rem) 0; }}
+  .st-key-hal_masuk .kepala {{ border-bottom-color: rgba(235,221,180,.14); }}
+  .st-key-hal_masuk .logo {{ color: #F1E7CC; }}
+  .st-key-hal_masuk .live {{ color: #A9C5B6; }}
+  .st-key-hal_masuk .st-key-masuk_panel {{ max-width: 1180px; margin: 0 auto; border: 0; border-radius: 26px;
+                                           box-shadow: 0 40px 90px -30px rgba(0,0,0,.75), 0 0 0 1px rgba(235,221,180,.08); }}
+  .st-key-hal_masuk .masuk-sisi {{ min-height: clamp(480px, 62vh, 620px); --gb: clamp(210px, 48%, 340px); }}
+  .st-key-hal_masuk .masuk-judul {{ font-size: clamp(2rem, 3.6vw, 3rem); }}
+  .st-key-hal_masuk .st-key-kotak_masuk > div {{ max-width: 420px; }}
+  .st-key-hal_masuk .masuk-h {{ font-size: clamp(1.9rem, 3vw, 2.4rem); }}
+  .st-key-hal_masuk .kaki {{ margin-top: 0; }}
+  .st-key-hal_masuk .kaki .adegan {{ display: none; }}
+  .st-key-hal_masuk .kaki .fi {{ background: transparent; border-top: 1px solid rgba(235,221,180,.12); padding: .9rem var(--tepi) 1.1rem; }}
+  @media (max-width: 900px) {{
+    .st-key-hal_masuk .masuk-sisi {{ min-height: 0; --gb: clamp(150px, 40vw, 240px); }}
+  }}
+  @media (max-width: 600px) {{   /* HP: banner diringkas supaya tombol Masuk terlihat tanpa menggulir */
+    .st-key-hal_masuk .masuk-sisi {{ --gb: 118px; padding-top: 1.2rem; }}
+    .st-key-hal_masuk .masuk-judul {{ font-size: 1.6rem; margin-bottom: .4rem; }}
+    .st-key-hal_masuk .masuk-h {{ font-size: 1.6rem; }}
+    .st-key-hal_masuk .st-key-kotak_masuk {{ padding-top: 1.3rem; padding-bottom: 1.5rem; }}
+    .st-key-hal_masuk > [data-testid="stLayoutWrapper"]:has(> .st-key-masuk_panel) {{ padding: .9rem 0; }}
+  }}
   .masuk-galat {{ color: {MERAH}; font-size: .92rem; margin: .5rem 0 0; }}
   .masuk-ket {{ color: var(--pudar); font-size: .92rem; margin: 0 0 .4rem; }}
   .st-key-btn_keluar {{ margin-top: .6rem; }}
