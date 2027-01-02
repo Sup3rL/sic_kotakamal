@@ -216,7 +216,7 @@ def css(G: dict) -> str:
   }}
   .masuk-galat {{ color: {MERAH}; font-size: .92rem; margin: .5rem 0 0; }}
   .masuk-ket {{ color: var(--pudar); font-size: .92rem; margin: 0 0 .4rem; }}
-  .st-key-btn_keluar {{ margin-top: .6rem; }}
+
 
   /* judul bagian */
   .jd {{ font-family: {FONT_JUDUL} !important; font-weight: 600 !important; font-size: clamp(1.55rem, 3.4vw, 1.95rem) !important;
@@ -366,6 +366,44 @@ def css(G: dict) -> str:
   .st-key-detail_teknis [data-testid="stExpander"] summary:hover p {{ color: {HIJAU} !important; }}
   .st-key-detail_teknis [data-testid="stExpanderDetails"] {{ padding: 0 clamp(1rem, 3vw, 1.5rem) 1.3rem; }}
   .st-key-detail_teknis .dt-sub {{ margin: 0 0 1rem !important; }}
+  .st-key-baris3 {{ margin-top: clamp(.9rem, 2vw, 1.25rem); }}   /* jarak kartu status keamanan dengan tiga panel di bawahnya */
+  /* foto deteksi terakhir: foto kiri, ringkasan kanan; di HP dan tablet tegak bertumpuk */
+  .st-key-baris_foto [data-testid="stHorizontalBlock"] {{ align-items: start; }}
+  .st-key-baris_foto {{ padding-top: 1.1rem; }}
+  .st-key-baris_foto img {{ border-radius: 12px; }}
+  .foto-ringkas .fr-l {{ color: var(--pudar); font-size: .86rem; margin: 0; }}
+  .foto-ringkas .fr-v {{ color: var(--teks); font-weight: 600; margin: .1rem 0 .9rem; }}
+  .foto-ringkas .fr-besar {{ font-family: {FONT_JUDUL}; color: var(--zamrud); font-size: clamp(1.8rem, 3vw, 2.3rem);
+                             font-weight: 600; line-height: 1.1; margin: .15rem 0 .9rem; }}
+  .fr-daftar {{ list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--garis); }}
+  .fr-daftar li {{ margin: 0 !important; padding-left: 0 !important; display: grid; grid-template-columns: 1fr auto; gap: .1rem 1rem; padding: .6rem 0;
+                   border-bottom: 1px solid var(--garis); }}
+  .fr-daftar li span {{ color: var(--pudar); font-size: .9rem; }}
+  .fr-daftar li b {{ text-align: right; color: var(--teks); }}
+  .fr-daftar li i {{ grid-column: 1 / -1; font-style: normal; color: var(--pudar); font-size: .82rem; }}
+  .fr-daftar li.kosong {{ display: block; color: var(--pudar); font-size: .9rem; }}
+  @media (max-width: 760px) {{
+    .st-key-baris_foto [data-testid="stHorizontalBlock"] {{ flex-direction: column; gap: 1rem !important; }}
+    .st-key-baris_foto [data-testid="stColumn"] {{ width: 100% !important; flex: 1 1 auto !important; min-width: 0; }}
+  }}
+
+  /* tombol Keluar: pojok kanan atas, warna merah (aksi yang mengakhiri sesi), selalu minta konfirmasi */
+  .st-key-hal_utama {{ position: relative; }}
+  .st-key-hal_utama > [data-testid="stLayoutWrapper"]:has(> .st-key-btn_keluar_wadah) {{
+      position: absolute; top: .55rem; right: 0; z-index: 5; width: auto; }}
+  .st-key-hal_utama .kepala {{ padding-right: 7.2rem; }}
+  .st-key-btn_keluar button {{ background: #fff !important; border: 1px solid #E2AB9C !important; color: {MERAH} !important;
+                               min-height: 2.3rem; padding: .25rem .85rem; border-radius: 10px; }}
+  .st-key-btn_keluar button p, .st-key-btn_keluar button span {{ color: {MERAH} !important; }}
+  .st-key-btn_keluar button:hover {{ background: #FBEFEC !important; border-color: {MERAH} !important; }}
+  .st-key-konfirmasi_keluar button {{ background: {MERAH} !important; border-color: {MERAH} !important; color: #fff !important; }}
+  .st-key-konfirmasi_keluar button p, .st-key-konfirmasi_keluar button span {{ color: #fff !important; }}
+  .keluar-ket {{ color: var(--teks); margin: 0 0 1rem; }}
+  @media (max-width: 480px) {{   /* HP kecil: tombol cukup ikon, nama kotak tetap utuh */
+    .st-key-btn_keluar button {{ padding: .25rem .6rem; }}
+    .st-key-btn_keluar button [data-testid="stMarkdownContainer"] {{ display: none; }}
+    .st-key-hal_utama .kepala {{ padding-right: 3.4rem; }}
+  }}
   [data-testid="stButtonGroup"] > div {{ flex-wrap: wrap; }}
   .st-key-ragu_foto [data-testid="stImage"] img {{ max-width: 230px; aspect-ratio: 4 / 3; object-fit: cover; }}
   @media (max-width: 900px) {{

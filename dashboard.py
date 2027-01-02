@@ -545,7 +545,7 @@ def aksi(nama: str, **kw) -> bool:
 
 
 def tick() -> int:
-    return int(st.session_state.get("refresh", 2))   # 2 detik: alarm baru menyala setelah 2 detik gerakan
+    return 1   # tampilan diperbarui tiap detik (data dibaca ulang paling cepat tiap 1,5 detik, lihat awan.sinkron)
 
 
 # ---------------------------------------------------------------- bagian halaman
@@ -631,8 +631,7 @@ def hero_uang(snap: dict):
 
 def hero_putus(snap: dict):
     st.markdown(f'<div class="hero putus"><p class="ey">Server tidak terhubung</p>'
-                f'<p style="margin-top:.5rem">Jalankan server.py, lalu halaman ini tersambung sendiri. Alamat server bisa '
-                f'diubah di "Pengaturan dashboard" di bagian Detail teknis. '
+                f'<p style="margin-top:.5rem">Jalankan server.py, lalu halaman ini tersambung sendiri. '
                 f'({html.escape(str(snap.get("error", ""))[:90])})</p></div>', unsafe_allow_html=True)
 
 
@@ -1470,6 +1469,19 @@ def keluar() -> None:
                             halaman="utama")
 
 
+@st.dialog("Keluar dari dashboard?", width="small")
+def dialog_keluar():
+    st.markdown('<p class="keluar-ket">Untuk membuka dashboard lagi di perangkat ini, password pengurus harus '
+                'dimasukkan ulang.</p>', unsafe_allow_html=True)
+    a, b = st.columns(2)
+    if a.button("Batal", width="stretch", key="keluar_batal"):
+        st.rerun()
+    with b.container(key="konfirmasi_keluar"):
+        if st.button("Ya, keluar", width="stretch", key="keluar_ya", icon=":material/logout:"):
+            keluar()
+            st.rerun()
+
+
 def halaman_masuk() -> None:
     if st.session_state.pop("pengurus_hapus_cookie", False):
         _skrip_cookie(None)
@@ -1533,11 +1545,14 @@ def halaman_utama():
 def isi_dashboard():
     # Pengaturan ada di dalam Detail teknis yang tidak dirender saat tertutup. Menulis ulang nilainya di sini
     # mencegah Streamlit menghapusnya, jadi alamat server dan jeda pembaruan tetap tersimpan.
-    for k in ("refresh", "server"):
+    for k in ("server",):
         if k in st.session_state:
             st.session_state[k] = st.session_state[k]
     if "toast" in st.session_state:
         st.toast(st.session_state.pop("toast"), icon=":material/check_circle:")
+    with st.container(key="btn_keluar_wadah"):     # pojok kanan atas (gaya.py), di luar fragment
+        if st.button("Keluar", key="btn_keluar", icon=":material/logout:", help="Keluar dari dashboard di perangkat ini"):
+            dialog_keluar()
 
     # Jadwal pembaruan dibuat hemat supaya ringan di HP murah: status keamanan tetap mengikuti pengaturan
     # (default 1 detik), bagian lain yang jarang berubah diperbarui lebih jarang. Tampilan tidak berubah.
@@ -1674,11 +1689,9 @@ def isi_dashboard():
 
     riwayat()
 
-    # ------------------------------------------------ detail teknis
-    with st.container(key="detail_teknis"), st.expander("Detail teknis", icon=":material/tune:", key="buka_teknis",
-                                                         on_change="rerun"):
-        st.markdown('<p class="sub dt-sub">Untuk pengecekan alat dan pengaturan tampilan dashboard.</p>',
-                    unsafe_allow_html=True)
+    # ------------------------------------------------ foto deteksi terakhir
+    with st.container(key="detail_teknis"), st.expander("Foto deteksi terakhir", icon=":material/photo_camera:",
+                                                         key="buka_teknis", on_change="rerun"):
         if st.session_state.get("buka_teknis"):     # tertutup = tidak ada yang diperbarui di HP
             detail_teknis()
 
@@ -1687,46 +1700,33 @@ def isi_dashboard():
                 unsafe_allow_html=True)
 
 
+STATUS_FOTO = {"ok": "Terbaca", "ragu": "Perlu dicek pengurus", "kosong": "Tidak ada uang", "error": "Gagal dibaca"}
+
+
 def detail_teknis():
-    with st.container(key="baris_tek"):
-        x, y, z = st.columns(3, gap="medium")
-    with x, st.container(key="panel_fitur"):
-        @st.fragment(run_every=max(tick(), 3))
-        def detail_sensor():
-            snap = ambil(bagian="status")
-            mpu = snap["mpu"] if snap["terhubung"] else pd.DataFrame()
-            if mpu.empty:
-                baris = '<tr><td>Belum ada data.</td></tr>'
-            else:
-                last = mpu.iloc[-1]
-                baris = "".join(f'<tr><td>{k}</td><td class="num">{last.get(k, float("nan")):.3f} {FEATURE_UNITS[k]}'
-                                .replace(".", ",") + '</td></tr>' for k in FEATURES)
-            st.markdown(f'<div class="pj">Detail sensor</div><p class="sub">10 fitur yang dibaca model dalam satu detik</p>'
-                        f'<table class="ft2">{baris}</table><p class="sub" style="margin-top:.6rem">Alarm menyala bila kelas '
-                        f'bahaya dengan keyakinan ≥ {CONF_MIN:.0%} muncul {CONFIRM_COUNT} detik berturut-turut, sama dengan '
-                        f'firmware.</p>', unsafe_allow_html=True)
-        detail_sensor()
-    with y, st.container(key="panel_foto"):
-        @st.fragment(run_every=max(tick(), 5))
-        def foto_terakhir():
-            snap = ambil(bagian="status")
-            money = (snap.get("money") or {}) if snap["terhubung"] else {}
-            items = money.get("items", [])
-            w = ke_waktu(money.get("waktu"))
-            ket = (f'{_waktu_pendek(w) + ", " if w else ""}terbaca {format_rp(money.get("total", 0))}' if items
-                   else "Belum ada foto." if not snap.get("foto") else "Tidak ada uang terbaca")
-            st.markdown(f'<div class="pj">Foto deteksi terakhir</div><p class="sub">{html.escape(ket)}</p>', unsafe_allow_html=True)
-            if snap.get("foto"):
-                st.image(snap["foto"], width="stretch")
-                for it in items:
-                    st.caption(f"{it['kelas']}: {format_rp(it.get('nominal', 0))}, keyakinan {it['confidence']:.0%}")
-        foto_terakhir()
-    with z, st.container(key="panel_atur"):      # di luar fragment: perubahan memuat ulang seluruh halaman
-        st.markdown('<div class="pj">Pengaturan dashboard</div>', unsafe_allow_html=True)
-        st.select_slider("Perbarui tampilan setiap (detik)", options=[1, 2, 3, 5, 10], value=2, key="refresh")
-        st.text_input("Alamat server kotak", SERVER_DEFAULT, key="server",
-                      help="Isi dengan alamat yang ditampilkan server.py saat dijalankan.")
-        st.button("Keluar dari perangkat ini", key="btn_keluar", icon=":material/logout:", width="stretch", on_click=keluar)
+    """Foto terakhir dari kamera kotak: foto berkotak di kiri, hasil bacaan model di kanan."""
+    @st.fragment(run_every=max(tick(), 5))
+    def foto_terakhir():
+        snap = ambil(bagian="status")
+        money = (snap.get("money") or {}) if snap["terhubung"] else {}
+        if not snap.get("foto"):
+            st.markdown('<p class="sub">Belum ada foto dari kamera kotak.</p>', unsafe_allow_html=True)
+            return
+        items = money.get("items", [])
+        w = ke_waktu(money.get("waktu"))
+        with st.container(key="baris_foto"):
+            kiri, kanan = st.columns([1.2, 1], gap="large")
+        with kiri:
+            st.image(snap["foto"], width="stretch")
+        rincian = "".join(f'<li><span>{html.escape(str(it["kelas"]))}</span><b class="num">'
+                          f'{format_rp(it.get("nominal", 0))}</b><i>keyakinan {it["confidence"]:.0%}</i></li>'
+                          for it in items) or '<li class="kosong">Tidak ada uang yang terbaca di foto ini.</li>'
+        kanan.markdown(f'<div class="foto-ringkas"><p class="fr-l">Waktu foto</p><p class="fr-v">'
+                       f'{html.escape(_waktu_pendek(w)) if w else "-"}</p>'
+                       f'<p class="fr-l">Hasil</p><p class="fr-v">{html.escape(STATUS_FOTO.get(money.get("status"), "-"))}</p>'
+                       f'<p class="fr-l">Nominal terbaca</p><div class="fr-besar num">{format_rp(money.get("total", 0))}</div>'
+                       f'<ul class="fr-daftar">{rincian}</ul></div>', unsafe_allow_html=True)
+    foto_terakhir()
 
 
 halaman_utama()
