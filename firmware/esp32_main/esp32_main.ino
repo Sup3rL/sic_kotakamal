@@ -146,7 +146,7 @@ const unsigned long DUMP_HOLD_MS   = 1000;  // how long the tray stays tipped
 const unsigned long RETURN_MS      = 700;   // time for the tray to get back level before the LED goes off
 const int NOTE_EMPTY_MM = 230;              // calibrated: VL53L0X reading with an empty banknote storage
 const int NOTE_FULL_MM  = 40;               // reading when the banknote storage is full
-const int COIN_EMPTY_MM = 230;              // CALIBRATE (type v): reading with an empty coin storage
+const int COIN_EMPTY_MM = 150;              // CALIBRATE (type v): reading with an empty coin storage
 const int COIN_FULL_MM  = 40;               // CALIBRATE: reading when the coin storage is full
 
 // Must match what the CH-926 was trained with (pulses per coin).
@@ -169,7 +169,16 @@ const unsigned long POWER_LOST_MS  = 200;   // must stay low this long, so a ser
 const unsigned long POWER_OK_MS    = 1000;  // must stay good this long before mains counts as back
 const unsigned long POWER_READY_MS = 8000;  // then give the ESP32-CAM time to boot and join Wi-Fi
 const float MPU_CONF_MIN = 0.65f;           // minimum AI confidence to trigger alarm
-const uint8_t MPU_CONFIRM_COUNT = 2;        // consecutive windows needed to confirm/clear alarm
+// The alarm looks at the last second of motion every FAST_CHECK_MS (the model still sees a full second,
+// as in training), so the buzzer rings about half a second after the box starts moving.
+const unsigned long FAST_CHECK_MS = 200;
+const uint8_t MPU_CONFIRM_COUNT = 2;        // consecutive dangerous checks (0.4 s) before it rings
+const uint8_t MPU_CLEAR_COUNT = 3;          // consecutive calm checks (0.6 s) before it goes quiet
+const float TILT_ALARM_DEG = 25.0f;         // tilted this far from its normal position = alarm "Terguling" at once
+const unsigned long TILT_HOLD_MS = 200;     // ...for at least this long (a knock does not count)
+const float CALM_GYRO_DPS = 15.0f;          // last 0.4 s under this rotation and...
+const float CALM_ACC_SD = 0.03f;            // ...this wobble (g) = the box is still, whatever the model says
+const float SHAKE_GYRO_DPS = 80.0f;         // turning faster than this (a calm box stays under ~50) = "Diguncang" at once
 const unsigned long ALARM_STALE_MS = 10000; // no motion reading this long (MPU lost, recording): alarm off
 const unsigned long SERVER_STALE_MS = 15000;// no reply from server.py this long: dashboard "mute" no longer applies
 // Online server (HTTPS, Vercel free plan: 1 million requests a month). Motion is sent every second only while
@@ -370,8 +379,10 @@ void applyBuzzerCommand(const String& cmd) {
   }
 }
 
-// Runs in loop() once per second with the ESP32's own prediction (mpuPredict).
-void updateMpuAlarmFromPrediction(const String& label, float conf) {
+bool alarmJustStarted = false;              // set when the alarm goes on: that moment is sent to the server at once
+
+// Runs in loop() every FAST_CHECK_MS with the ESP32's own verdict (mpuPredict, or the tilt check).
+void updateMpuAlarmFromPrediction(const String& label, float conf, bool sure) {
   MpuAlarm mapped = ALARM_NONE;
   if (label == "Diguncang") mapped = ALARM_SHAKE;
   else if (label == "Diangkat") mapped = ALARM_LIFT;
@@ -387,20 +398,23 @@ void updateMpuAlarmFromPrediction(const String& label, float conf) {
   if (mapped == ALARM_NONE) {
     alertStreak = 0;
     if (normalStreak < 255) normalStreak++;
-    if (normalStreak >= MPU_CONFIRM_COUNT) nextAlarm = ALARM_NONE;
+    if (normalStreak >= MPU_CLEAR_COUNT) nextAlarm = ALARM_NONE;
   } else if (conf >= MPU_CONF_MIN) {
     normalStreak = 0;
     if (alertStreak < 255) alertStreak++;
+    if (sure && alertStreak < MPU_CONFIRM_COUNT) alertStreak = MPU_CONFIRM_COUNT;   // already held: ring now
     if (alertStreak >= MPU_CONFIRM_COUNT) nextAlarm = mapped;
   }
 
   unsigned long nowMs = millis();
   portENTER_CRITICAL(&mpuMux);
   lastMpuResponseMs = nowMs;
+  bool started = activeAlarm == ALARM_NONE && nextAlarm != ALARM_NONE;
   if (nextAlarm != activeAlarm) {
     activeAlarm = nextAlarm;
   }
   portEXIT_CRITICAL(&mpuMux);
+  if (started) alarmJustStarted = true;
 }
 
 void buzzerTick() {
@@ -634,6 +648,132 @@ void queueMpuFeatures(const float f[MPU_N_FITUR], int kelas, float yakin) {
   }
 }
 
+// The last second of samples, for the alarm check every FAST_CHECK_MS.
+const int RING_N = 50;
+struct MotionSample { float a[3], mag, g; };
+MotionSample ring[RING_N];
+int ringHead = 0, ringCount = 0;
+unsigned long lastFastCheck = 0;
+
+// The model learned the box standing the way it stood while recording (data_bersih/Normal.csv).
+// If the MPU now sits a few degrees differently, every reading is turned by the same amount so the
+// model sees the box as in training (4 degrees off already dropped its "Normal" confidence from 95% to 67%).
+const float TRAIN_UP[3] = {-0.0912f, 0.0619f, 0.9939f};   // mean_x/y/z of Normal, normalised
+float alignR[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+
+void setAlignment(const float up[3]) {      // rotation that turns up[] onto TRAIN_UP (Rodrigues)
+  const float* t = TRAIN_UP;
+  float v[3] = {up[1] * t[2] - up[2] * t[1], up[2] * t[0] - up[0] * t[2], up[0] * t[1] - up[1] * t[0]};
+  float c = up[0] * t[0] + up[1] * t[1] + up[2] * t[2];
+  float k = 1.0f / (1.0f + max(c, -0.99f));
+  float vx[3][3] = {{0, -v[2], v[1]}, {v[2], 0, -v[0]}, {-v[1], v[0], 0}};
+  for (int i = 0; i < 3; i++)
+    for (int j = 0; j < 3; j++) {
+      float sq = 0;
+      for (int m = 0; m < 3; m++) sq += vx[i][m] * vx[m][j];
+      alignR[i][j] = (i == j ? 1.0f : 0.0f) + vx[i][j] + sq * k;
+    }
+}
+
+// The 10 features (same as FEATURES in ai/mpu6050/train.py) of the newest n samples in the ring.
+// aligned = turned to the training position (for the model); raw for the tilt check.
+void ringFeatures(int n, float f[MPU_N_FITUR], bool aligned) {
+  float sum[3] = {0, 0, 0}, sq[3] = {0, 0, 0}, accMax = 0, accMin = 99, gyroMax = 0, gyroSum = 0;
+  for (int k = 0; k < n; k++) {
+    const MotionSample& m = ring[(ringHead - 1 - k + RING_N) % RING_N];
+    float a[3] = {m.a[0], m.a[1], m.a[2]};
+    if (aligned)
+      for (int i = 0; i < 3; i++) a[i] = alignR[i][0] * m.a[0] + alignR[i][1] * m.a[1] + alignR[i][2] * m.a[2];
+    for (int i = 0; i < 3; i++) { sum[i] += a[i]; sq[i] += a[i] * a[i]; }
+    accMax = max(accMax, m.mag); accMin = min(accMin, m.mag);
+    gyroMax = max(gyroMax, m.g); gyroSum += m.g;
+  }
+  for (int i = 0; i < 3; i++) {
+    f[i] = sum[i] / n;
+    f[3 + i] = sqrtf(max(0.0f, sq[i] / n - f[i] * f[i]));
+  }
+  f[6] = accMax; f[7] = accMin; f[8] = gyroMax; f[9] = gyroSum / n;
+}
+
+// Tilt from the box's normal position (learned while it stands still, so the way the MPU is mounted
+// does not matter). A box that is tipped and held still is "Normal" to the model, but not to this check.
+float tiltRef[3] = {0, 0, 1};
+bool tiltRefOk = false;
+unsigned long tiltSince = 0;
+bool tilted = false;                         // tilted past TILT_ALARM_DEG since tiltSince
+float tiltNow = 0;                           // degrees, for the "m" line
+
+float tiltCheck(const float f[MPU_N_FITUR]) {
+  float setengah[MPU_N_FITUR], cur[3];
+  ringFeatures(min(ringCount, 10), setengah, false);   // last 0.2 s (TILT_HOLD_MS keeps a knock from counting)
+  for (int i = 0; i < 3; i++) cur[i] = setengah[i];
+  float len = sqrtf(cur[0] * cur[0] + cur[1] * cur[1] + cur[2] * cur[2]);
+  if (len < 0.3f) return tiltNow;            // free fall / bad reading
+  for (int i = 0; i < 3; i++) cur[i] /= len;
+  bool calm = f[3] < 0.04f && f[4] < 0.04f && f[5] < 0.04f && f[8] < 20.0f;
+  if (!tiltRefOk && calm) {
+    for (int i = 0; i < 3; i++) tiltRef[i] = cur[i];
+    tiltRefOk = true;
+    setAlignment(tiltRef);
+    Serial.println("[MPU]    normal position learned");
+  }
+  if (!tiltRefOk) return 0;
+  float dot = constrain(cur[0] * tiltRef[0] + cur[1] * tiltRef[1] + cur[2] * tiltRef[2], -1.0f, 1.0f);
+  float deg = acosf(dot) * 57.3f;
+  if (calm && deg < 3.0f && getActiveAlarm() == ALARM_NONE) {   // follow tiny drift only, never a real tilt
+    float r[3], l = 0;
+    for (int i = 0; i < 3; i++) { r[i] = tiltRef[i] * 0.95f + cur[i] * 0.05f; l += r[i] * r[i]; }
+    l = sqrtf(l);
+    for (int i = 0; i < 3; i++) tiltRef[i] = r[i] / l;
+    setAlignment(tiltRef);
+  }
+  return deg;
+}
+
+int kelasIndex(const char* nama) {
+  for (int i = 0; i < MPU_N_KELAS; i++) if (strcmp(MPU_KELAS[i], nama) == 0) return i;
+  return -1;
+}
+
+void queueMpuFeatures(const float f[MPU_N_FITUR], int kelas, float yakin);
+
+// Every FAST_CHECK_MS: model on the last second + tilt check -> alarm. Runs in loop(), no network.
+void fastMotionCheck() {
+  unsigned long nowMs = millis();
+  if (!hasMpu || nowMs - lastFastCheck < FAST_CHECK_MS || ringCount < 40) return;
+  lastFastCheck = nowMs;
+  if (nowMs < servoBusyUntil || featSerial || rawSerial) { tilted = false; return; }   // own servo / recording
+  float f[MPU_N_FITUR], raw[MPU_N_FITUR];
+  ringFeatures(ringCount, raw, false);
+  tiltNow = tiltCheck(raw);
+  ringFeatures(ringCount, f, true);
+  float yakin = 0;
+  int kelas = mpuPredict(f, &yakin);         // the Random Forest (about 1 ms)
+  const char* label = MPU_KELAS[kelas];
+  bool sure = false;
+  float fast[MPU_N_FITUR], still[MPU_N_FITUR];
+  ringFeatures(10, fast, false);                    // the last 0.2 s
+  ringFeatures(20, still, false);                   // the last 0.4 s
+  if (strcmp(label, "Normal") == 0 && fast[8] >= SHAKE_GYRO_DPS) { label = "Diguncang"; yakin = 1.0f; }
+  if (tiltNow >= TILT_ALARM_DEG) {
+    if (!tilted) { tilted = true; tiltSince = nowMs; }
+    if (nowMs - tiltSince >= TILT_HOLD_MS) { label = "Terguling"; yakin = 1.0f; sure = true; }
+  } else {
+    tilted = false;
+    // Upright and still now: the model's 1 s window may still hold the movement that just ended,
+    // so it would ring (or keep ringing) after the box is already back. Trust the last 0.4 s.
+    if (still[8] < CALM_GYRO_DPS && still[3] < CALM_ACC_SD && still[4] < CALM_ACC_SD && still[5] < CALM_ACC_SD) {
+      label = "Normal";
+    }
+  }
+  updateMpuAlarmFromPrediction(label, yakin, sure);
+  if (alarmJustStarted) {                    // tell the server (dashboard, phones) right away
+    alarmJustStarted = false;
+    int k = kelasIndex(label);
+    if (k >= 0) queueMpuFeatures(f, k, yakin);
+  }
+}
+
 void sampleMotion() {
   if (!hasMpu || millis() - lastSample < 20) return;
   lastSample = millis();
@@ -647,6 +787,10 @@ void sampleMotion() {
   win.accMax = max(win.accMax, mag); win.accMin = min(win.accMin, mag);
   win.gyroMax = max(win.gyroMax, g); win.gyroSum += g;
   win.n++;
+  MotionSample& m = ring[ringHead];
+  m.a[0] = ax; m.a[1] = ay; m.a[2] = az; m.mag = mag; m.g = g;
+  ringHead = (ringHead + 1) % RING_N;
+  if (ringCount < RING_N) ringCount++;
   // Raw 50 Hz samples for Edge Impulse (record.py saves them to data/raw/). Type "r" to toggle.
   if (rawSerial) {
     Serial.printf("[RAW] %lu,%.4f,%.4f,%.4f,%.2f,%.2f,%.2f,%d\n", lastSample, ax, ay, az, gx, gy, gz,
@@ -669,9 +813,18 @@ void motionWindow() {
   if (!servo && !featSerial && !rawSerial) {
     float f[MPU_N_FITUR] = {mean[0], mean[1], mean[2], sd[0], sd[1], sd[2],
                             win.accMax, win.accMin, win.gyroMax, win.gyroSum / win.n};
+    if (tiltRefOk && ringCount == RING_N) ringFeatures(RING_N, f, true);   // same second, turned like in training
     kelas = mpuPredict(f, &yakin);          // the Random Forest, on this ESP32 (about 1 ms)
-    updateMpuAlarmFromPrediction(MPU_KELAS[kelas], yakin);
-    queueMpuFeatures(f, kelas, yakin);
+    // The alarm itself is decided every FAST_CHECK_MS (fastMotionCheck). This once-per-second row goes to
+    // the dashboard; while the alarm is on it carries the alarm, so the dashboard shows what the buzzer does.
+    int kirim = kelas;
+    float yakinKirim = yakin;
+    MpuAlarm a = getActiveAlarm();
+    if (a != ALARM_NONE && kelasIndex(alarmName(a)) >= 0) {
+      kirim = kelasIndex(alarmName(a));
+      if (kirim != kelas) yakinKirim = 1.0f;
+    }
+    queueMpuFeatures(f, kirim, yakinKirim);
   }
   if (featSerial) {
     Serial.printf("[FEAT] {\"mean_x\":%.5f,\"mean_y\":%.5f,\"mean_z\":%.5f,\"std_x\":%.5f,\"std_y\":%.5f,\"std_z\":%.5f,"
@@ -682,9 +835,10 @@ void motionWindow() {
   if (mpuLive) {
     float len = sqrtf(mean[0] * mean[0] + mean[1] * mean[1] + mean[2] * mean[2]);
     float tilt = acosf(constrain(mean[2] / max(len, 0.01f), -1.0f, 1.0f)) * 57.3f;
-    Serial.printf("[MPU]    tilt %.0f deg, shake (acc max) %.2f g, rotation max %.0f deg/s%s | AI: %s %.0f%%\n",
-                  tilt, win.accMax, win.gyroMax, servo ? " (servo moving)" : "",
-                  kelas < 0 ? "-" : MPU_KELAS[kelas], yakin * 100);
+    Serial.printf("[MPU]    tilt %.0f deg (%.0f from normal), shake (acc max) %.2f g, rotation max %.0f deg/s%s"
+                  " | AI: %s %.0f%% | alarm: %s\n",
+                  tilt, tiltNow, win.accMax, win.gyroMax, servo ? " (servo moving)" : "",
+                  kelas < 0 ? "-" : MPU_KELAS[kelas], yakin * 100, alarmName(getActiveAlarm()));
   }
   win = Window();
 }
@@ -811,6 +965,7 @@ void i2cWatch() {
       hasMpu = true;
       mpuFails = 0;
       win = Window();                              // no half-old window
+      ringCount = 0;
       lastWindow = lastSample = millis();
       lcdRefreshAt = millis() | 1;                 // the LCD shares the supply: redraw it too
       Serial.println("[MPU]    working again");
@@ -890,11 +1045,12 @@ void netClose() {
 }
 
 // One request to server.py. body empty = GET. Returns the HTTP code (negative = no connection).
-int netRequest(const char* path, const String& body, String& reply) {
-  bool tls = serverIsHttps();
-  if (tls && !netTlsReady) { serverTlsSetup(netTls); netTlsReady = true; }
+// server.py on a laptop (HTTP) closes the connection after every answer, so it is opened fresh each time;
+// reusing it would make every second request fail (HTTP -1 / -5). The online server (HTTPS) keeps it open,
+// which saves a slow handshake; if it closed an idle connection meanwhile, the request is sent once more.
+int netRequestOnce(bool tls, const char* path, const String& body, String& reply) {
   WiFiClient& client = tls ? (WiFiClient&)netTls : netPlain;
-  netHttp.setReuse(true);
+  netHttp.setReuse(tls);
   netHttp.setConnectTimeout(tls ? 8000 : 1500);
   netHttp.setTimeout(tls ? 8000 : 2500);
   reply = "";
@@ -907,8 +1063,17 @@ int netRequest(const char* path, const String& body, String& reply) {
     code = netHttp.GET();
   }
   if (code > 0) reply = netHttp.getString();   // always read it all, so the connection can be reused
-  netHttp.end();                               // keeps the connection open when the server allows it
+  netHttp.end();                               // keeps the connection open when reuse is on and allowed
   if (code <= 0) client.stop();                // broken: the next request opens a new one
+  return code;
+}
+
+int netRequest(const char* path, const String& body, String& reply) {
+  bool tls = serverIsHttps();
+  if (tls && !netTlsReady) { serverTlsSetup(netTls); netTlsReady = true; }
+  bool reused = tls && netTls.connected();
+  int code = netRequestOnce(tls, path, body, reply);
+  if (code <= 0 && reused) code = netRequestOnce(tls, path, body, reply);   // stale kept-open connection
   return code;
 }
 
@@ -1035,7 +1200,9 @@ void netTask(void* parameter) {
 void netBegin() {
   mpuFeatureQueue = xQueueCreate(2, sizeof(MpuFeatureRow));
   // 16 KB stack: an HTTPS handshake needs more than plain HTTP
-  if (!mpuFeatureQueue || !coinQueue || xTaskCreate(netTask, "net", 16384, nullptr, 1, nullptr) != pdPASS) {
+  // Core 0 (with the Wi-Fi stack): an HTTPS handshake takes the CPU for a moment, and loop() on core 1 (motion
+  // sampling, AI, buzzer) must never wait for it.
+  if (!mpuFeatureQueue || !coinQueue || xTaskCreatePinnedToCore(netTask, "net", 16384, nullptr, 1, nullptr, 0) != pdPASS) {
     Serial.println("[NET]    gagal menjalankan tugas jaringan: dashboard tidak menerima data (alarm tetap jalan)");
     if (mpuFeatureQueue) vQueueDelete(mpuFeatureQueue);
     mpuFeatureQueue = nullptr;
@@ -1489,6 +1656,7 @@ void loop() {
   wifiSetupTick(state == IDLE && !waitResult && !featSerial && !rawSerial);
   serialCommands();
   sampleMotion();
+  fastMotionCheck();
   motionWindow();
   i2cWatch();
   vaultLive();

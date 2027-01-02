@@ -6,11 +6,12 @@
  *   1. what was saved from the phone page (stays after a restart or a new flash)
  *   2. otherwise the values in secrets.h (optional: without that file the page opens at boot)
  *
- * Once a Wi-Fi is set, the board keeps retrying it (every WIFI_RETRY_MS) and does not open the setup page
- * by itself: the page switches the Wi-Fi client off, so after a power cut it would only delay the
- * reconnect. Open it with the button or the Serial command. Exceptions: no Wi-Fi set at all (opens at
- * boot), and a board without a button that never got online since boot (opens after PORTAL_BOOT_MS).
- * The page closes after PORTAL_S seconds and the saved Wi-Fi is tried again.
+ * Once a Wi-Fi is set, the board keeps retrying it (every WIFI_RETRY_MS). The setup page opens by itself
+ * when there is no Wi-Fi set at all (at boot), or when the saved Wi-Fi was not reached since boot for
+ * PORTAL_BOOT_MS (e.g. the box moved to another place): then a phone can pick the new Wi-Fi, no USB
+ * cable needed. While the saved Wi-Fi still works, open the page with the button (ESP32 main: hold BOOT
+ * 3 s) or the Serial command. The page closes after PORTAL_S seconds without a visitor and the saved
+ * Wi-Fi is tried again (so after a power cut with a slow router the reconnect waits at most PORTAL_S).
  *
  * Server address (typed on the same page, no new flash needed when it changes):
  *   "192.168.1.10"           -> http://192.168.1.10:8000      server.py on a laptop in the same Wi-Fi
@@ -45,7 +46,7 @@
 static_assert(sizeof(SECRET_PORTAL_PASS) >= 9, "SECRET_PORTAL_PASS needs at least 8 characters");
 
 const uint32_t WIFI_RETRY_MS      = 15000;   // try the known Wi-Fi again this often
-const uint32_t PORTAL_BOOT_MS     = 300000;  // no button + never connected since boot: open the page after this long
+const uint32_t PORTAL_BOOT_MS     = 60000;   // saved Wi-Fi not reached since boot: open the page after this long
 const uint32_t PORTAL_S           = 120;     // page closes after this long without a visitor
 const uint32_t PORTAL_HOLD_MS     = 3000;    // hold the button this long to open the page
 
@@ -213,7 +214,7 @@ void wifiSetupTick(bool idle) {
   bool open = netWantPortal;
   if (!conn && !open) {
     if (!wifiHasCredentials()) open = true;
-    else open = PORTAL_BUTTON < 0 && !netEverConnected && now - netOfflineSince >= PORTAL_BOOT_MS;
+    else open = !netEverConnected && now - netOfflineSince >= PORTAL_BOOT_MS;   // new place, no USB needed
   }
   if (open && idle) {
     serverParam.setValue(serverUrl, SERVER_URL_MAX - 1);

@@ -122,9 +122,9 @@ IP laptop bisa berubah jika ganti jaringan/restart. Atur ulang **kedua** ESP lew
 | ESP32 utama | `KotakAmal-Utama` | tahan tombol **BOOT** 3 detik, atau ketik `w` di Serial Monitor |
 | ESP32-CAM | `KotakAmal-Kamera` | ketik `wifi` di Serial Monitor |
 
-1. Portal terbuka sendiri jika Wi-Fi belum pernah diatur. Kalau sudah diatur, ESP32 utama hanya mencoba
-   tersambung lagi tiap 15 detik, jadi buka portalnya secara manual. ESP32-CAM tidak punya tombol, jadi portalnya
-   juga terbuka sendiri jika 5 menit setelah menyala belum pernah tersambung.
+1. Portal terbuka sendiri, tanpa kabel USB, jika Wi-Fi belum pernah diatur, atau jika Wi-Fi yang tersimpan tidak
+   ketemu selama 1 menit sejak menyala (misalnya kotak dibawa ke tempat lain). Selama Wi-Fi lama masih bisa
+   tersambung, buka portalnya secara manual (tabel di atas).
 2. Di HP, sambungkan ke Wi-Fi portal. Password-nya `SECRET_PORTAL_PASS` (tanpa diisi: `kotakamal`).
 3. Buka `http://192.168.4.1` jika halamannya tidak muncul sendiri, lalu pilih **Configure WiFi**.
 4. Pilih Wi-Fi (2.4 GHz), isi password dan alamat server. IP saja cukup, mis. `192.168.1.10`. Jika hanya

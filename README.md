@@ -118,7 +118,7 @@ ai\.venv\Scripts\python -m streamlit run dashboard_jamaah.py --server.port 8502
 Dashboard pengurus (`dashboard.py`):
 
 - **Login pengurus**: satu password untuk semua pengurus. "Ingat perangkat ini" menyimpan login selama 30 hari; keluar
-  lewat **Detail teknis > Keluar dari perangkat ini**. Salah 5 kali, harus menunggu 5 menit. Perintah pengurus ke
+  lewat tombol **Keluar** di kanan atas (ada konfirmasi). Salah 5 kali, harus menunggu 5 menit. Perintah pengurus ke
   `server.py` (kosongkan kotak, hentikan alarm, cek foto) ikut dikunci token, jadi tidak bisa dipanggil langsung.
 - **Sisa saldo infak** (sorotan utama) beserta total infak terkumpul, dana yang sudah dialokasikan, dan infak hari ini.
 - **Status kotak** dari model MPU6050 (Aman / Kotak diguncang / diangkat / terguling) dengan bacaan sensor
