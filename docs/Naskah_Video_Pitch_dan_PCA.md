@@ -14,7 +14,7 @@ A1 sampai A4 adalah anggota tim; tentukan sendiri siapa membaca bagian mana. Ani
 |---|---|---|---|---|---|
 | P01 | 0:00–0:05 | Kotak amal kayu biasa dibuka, uang ditumpahkan ke meja. | **A1 (suara):** Setiap Jumat, kotak amal ini dibuka. | Every Friday, this donation box is opened. | Rekam ulang |
 | P02 | 0:05–0:09 | Dua orang menyortir dan menghitung uang. | **A1 (suara):** Uangnya dihitung bersama, ditulis di buku, | The money is counted together, written in a book, | Rekam ulang |
-| P03 | 0:09–0:15 | Tangan menulis di buku, lalu laptop dengan tabel. | **A1 (suara):** lalu disalin ke Excel. Jamaah baru tahu hasilnya Jumat berikutnya. | then copied into Excel. The congregation only learns the total the following Friday. | Rekam ulang |
+| P03 | 0:09–0:15 | Tangan menulis di buku, lalu laptop dengan tabel. | **A1 (suara):** lalu disalin ke Excel. Jemaah baru tahu hasilnya Jumat berikutnya. | then copied into Excel. The congregation only learns the total the following Friday. | Rekam ulang |
 | P04 | 0:15–0:20 | A1 bicara di depan masjid. | **A1 (ke kamera):** Itu cerita pengurus Masjid Fathullah yang kami wawancarai. | That is what a caretaker at Fathullah Mosque told us. | Rekam ulang |
 | P05 | 0:20–0:25 | Pengurus berhenti menghitung, bingung, lalu mengulang. Boleh pakai potongan wawancara lama. | **A1 (suara):** Kadang hitungannya salah dan harus diperiksa ulang. | Sometimes the count is wrong and must be checked again. | Bisa pakai lama |
 | P06 | 0:25–0:30 | Siluet orang membawa pergi kotak amal kayu. Wajah tidak terlihat. | **A1 (suara):** Kotak amalnya bahkan pernah dibawa orang. | Their donation box was even taken once. | Rekam ulang |
@@ -38,8 +38,8 @@ A1 sampai A4 adalah anggota tim; tentukan sendiri siapa membaca bagian mana. Ani
 | P23 | 2:10–2:15 | Orang sekitar menoleh, kotak ditaruh lagi. | **A4 (suara):** Alarm langsung berbunyi di tempat. | The alarm sounds on the spot. | Rekam ulang |
 | K2 | 2:15–2:21 | Colokan dicabut, kotak diangkat, alarm tetap berbunyi. | **A4 (suara):** Saat colokannya dicabut, baterai menjaga alarm tetap menyala. | Even when it is unplugged, a battery keeps the alarm working. | Rekam ulang (kalau baterai sudah jadi) |
 | P24 | 2:21–2:26 | Pengurus duduk santai membuka dashboard. | **A2 (suara):** Pengurus tidak perlu menunggu Jumat | Caretakers no longer wait until Friday | Rekam ulang |
-| P25 | 2:26–2:31 | Jamaah bergantian memasukkan uang. | **A2 (suara):** untuk tahu jumlah uang kertas yang masuk. | to know how much paper money came in. | Rekam ulang |
-| P26 | 2:31–2:36 | Pengurus menunjukkan catatan kepada jamaah. | **A2 (suara):** Saat jamaah bertanya, catatannya sudah ada. | When the congregation asks, the record is already there. | Rekam ulang |
+| P25 | 2:26–2:31 | Jemaah bergantian memasukkan uang. | **A2 (suara):** untuk tahu jumlah uang kertas yang masuk. | to know how much paper money came in. | Rekam ulang |
+| P26 | 2:31–2:36 | Pengurus menunjukkan catatan kepada jemaah. | **A2 (suara):** Saat jemaah bertanya, catatannya sudah ada. | When the congregation asks, the record is already there. | Rekam ulang |
 | P27 | 2:36–2:44 | A1 di depan, tiga anggota dan kotak di belakangnya. | **A1 (ke kamera):** Orang memberi karena percaya. Kami ingin membantu masjid menjaga kepercayaan itu. | People give because they trust. We want to help mosques keep that trust. | Rekam ulang |
 | P28 | 2:44–2:50 | Empat anggota bersama kotak, tulisan TAKAMAS muncul. Tahan 2 detik terakhir. | **Semua:** TAKAMAS, Kotak Amal Cerdas. | TAKAMAS, the smart donation box. | Rekam ulang |
 
@@ -89,7 +89,7 @@ Maketnya diganti, jadi **semua adegan yang memperlihatkan kotak harus direkam ul
 | Kotak sendirian | P20 | |
 | Orang mengguncang, mengangkat, lalu kaget | P21, P22, P23, C08, C09 | Pakai suara buzzer asli |
 | Orang membawa pergi kotak kayu biasa | P06, C03 | Jangan memakai maket TAKAMAS |
-| Jamaah memasukkan uang | P25 | |
+| Jemaah memasukkan uang | P25 | |
 
 ### Sesi 3: ruang pengurus
 

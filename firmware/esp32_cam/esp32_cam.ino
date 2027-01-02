@@ -6,6 +6,8 @@
  *
  * Job: when the main ESP32 pulls the shared TRIGGER line HIGH, take one JPEG of the
  * landing tray and POST it to the AI server: POST /capture?cam=<CAM_NAME>
+ * The server is a laptop in the same Wi-Fi (http://...:8000) or an online server (https://...); the
+ * address is set from a phone, see wifi_setup.h.
  * Collect mode vs normal mode is chosen on the server (COLLECT=1), not here.
  *
  * Board: "AI Thinker ESP32-CAM", PSRAM enabled.
@@ -171,11 +173,19 @@ void captureAndSend() {
     return;
   }
   String url = String(serverUrl) + "/capture?cam=" + CAM_NAME;
-  Serial.printf("Photo OK (%u bytes). Sending to %s ... (can take up to 10 s)\n", fb->len, url.c_str());
+  bool tls = serverIsHttps();               // online server: encrypted upload (see wifi_setup.h)
+  Serial.printf("Photo OK (%u bytes). Sending to %s ... (can take up to %d s)\n", fb->len, url.c_str(), tls ? 20 : 10);
+  WiFiClient plain;
+  WiFiClientSecure secure;
+  if (tls) serverTlsSetup(secure);
   HTTPClient http;
-  http.setConnectTimeout(5000);
-  http.setTimeout(8000);
-  http.begin(url);
+  http.setConnectTimeout(tls ? 10000 : 5000);
+  http.setTimeout(tls ? 15000 : 8000);
+  if (!http.begin(tls ? (WiFiClient&)secure : plain, url)) {
+    Serial.printf("Server address not valid: %s (type wifi to change it)\n", serverUrl);
+    esp_camera_fb_return(fb);
+    return;
+  }
   http.addHeader("Content-Type", "image/jpeg");
   int code = http.POST(fb->buf, fb->len);
   Serial.printf("POST %s -> %d, %u bytes: %s\n", url.c_str(), code, fb->len, http.getString().c_str());

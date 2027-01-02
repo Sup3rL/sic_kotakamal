@@ -2,12 +2,20 @@
 
 Endpoint HTTP (port 8000):
     POST /capture?cam=top   <- dari ESP32-CAM (firmware/esp32_cam/esp32_cam.ino)
-    POST /mpu/predict       <- fitur MPU6050 per detik dari ESP32 main (+ "isi_brankas" persen, opsional)
+    POST /mpu/predict       <- fitur MPU6050 per detik dari ESP32 main + label hasil model di ESP32 ("isi_brankas" persen, opsional)
                                dan "isi_koin" persen, opsional
     POST /coin              <- koin dari CH-926 lewat ESP32 main: {"id", "pulsa", "nominal"}
     GET  /mpu/latest        -> prediksi MPU terbaru
     GET  /mpu/history       -> riwayat prediksi MPU + fitur (untuk dashboard Streamlit)
     GET  /donasi/history    -> riwayat deteksi uang dari hasil/log.txt (untuk dashboard Streamlit)
+    GET  /pengosongan       -> riwayat pengosongan kotak
+    GET  /push/kunci        -> kunci publik VAPID untuk berlangganan notifikasi alarm (Web Push)
+    POST /push/daftar       <- {"langganan": PushSubscription, "perangkat": "..."} dari dashboard pengurus
+    POST /push/hapus        <- {"endpoint": "..."} saat notifikasi dimatikan di perangkat itu
+    GET  /alarm/status      -> status alarm terkini, dibaca service worker saat menerima push
+    POST /admin/kosongkan?petugas=..&dihitung=..&catatan=..
+                            -> isi kotak dikeluarkan pengurus: isi tercatat kembali ke Rp0, riwayat disimpan.
+                               Total infak keseluruhan tidak hilang (dashboard menjumlahkan riwayat ini).
 
 Kontrol dari Panel Pengurus (dashboard Streamlit):
     GET  /admin/state                  -> status buzzer (nyala/mati), waktu stop/reset terakhir, log aksi
@@ -31,7 +39,8 @@ Setiap foto masuk langsung dideteksi:
     - hasil/mpu_log.txt            riwayat prediksi MPU
     - hasil/ragu/<waktu>.jpg/.json foto yang nominalnya ragu + status cek manual pengurus
     - hasil/admin.json             waktu reset data terakhir (ditulis scripts/reset_data.py)
-    - hasil/admin_log.txt          log aksi pengurus (hentikan alarm, alarm on/off)
+    - hasil/admin_log.txt          log aksi pengurus (hentikan alarm, alarm on/off, kosongkan kotak)
+    - hasil/pengosongan.json       riwayat pengosongan kotak (isi tercatat, hasil hitung manual, petugas)
 
 LCD di ESP32 main membaca GET /lcd  ->  "seq;status;total;terkumpul"   mis. "12;ok;10000;150000"
     seq        naik 1 tiap foto dari kamera LCD_CAM (ESP32 tahu ada hasil baru)
@@ -60,6 +69,7 @@ sys.path.insert(0, str(HERE))
 
 from ai.money.predict import MoneyDetector  # noqa: E402
 from ai.mpu6050.predict import load_bundle as load_mpu_bundle, predict_features as predict_mpu_features  # noqa: E402
+import notif_web  # noqa: E402  (notifikasi alarm ke semua perangkat pengurus lewat Web Push)
 
 PORT = 8000
 PHOTO_DIR = HERE / "photos"
@@ -70,6 +80,7 @@ TOTAL_FILE = OUT_DIR / "total.json"
 ADMIN_FILE = OUT_DIR / "admin.json"
 ADMIN_LOG_FILE = OUT_DIR / "admin_log.txt"
 RAGU_DIR = OUT_DIR / "ragu"
+PENGOSONGAN_FILE = OUT_DIR / "pengosongan.json"
 NAMA_FOTO = re.compile(r"^\d{8}_\d{6}_\d{3}$")   # nama file dari /capture, mis. 20261203_210512_123
 STOP_VALID_S = 30   # perintah "hentikan alarm" hangus kalau ESP32 tidak mengambilnya dalam 30 detik
 LCD_CAM = "top"   # hanya kamera ini yang dihitung (kalau nanti ada "side", donasi tidak terhitung dobel)
@@ -87,8 +98,11 @@ coin_ids = deque(maxlen=500)   # id koin yang sudah dicatat: kiriman ulang dari 
 NOMINAL_KOIN = (100, 200, 500, 1000)
 mpu_features = {}
 mpu_history = deque(maxlen=600)   # ±10 menit @1 Hz, terbaru di depan
+web_push = notif_web.WebPush()
+pantau_alarm = notif_web.PantauAlarm(bangunkan=web_push.kirim_semua)
 _admin_lock = threading.Lock()
 _ragu_lock = threading.Lock()
+_kosong_lock = threading.Lock()
 # buzzer_mati sengaja tidak disimpan ke file: kalau server restart, buzzer kembali nyala (aman).
 admin_state = {"buzzer_mati": False, "buzzer_mati_sejak": None,
                "stop_pending_sejak": None, "stop_terakhir": None, "reset_terakhir": None}
@@ -142,6 +156,20 @@ def admin_snapshot():
         d = dict(admin_state)
     d["stop_pending"] = d.pop("stop_pending_sejak") is not None
     return d
+
+
+KELAS_MPU = ("Diangkat", "Diguncang", "Normal", "Terguling")
+
+
+def label_dari_esp32(features):
+    """Label + keyakinan yang sudah dihitung ESP32 (firmware dengan mpu_model.h), atau None kalau tidak ada
+    atau tidak masuk akal (dihitung ulang di server)."""
+    label, yakin = features.get("label"), features.get("confidence")
+    if label not in KELAS_MPU or isinstance(yakin, bool) or not isinstance(yakin, (int, float)):
+        return None
+    if not 0.0 <= float(yakin) <= 1.0:
+        return None
+    return {"label": label, "confidence": float(yakin)}
 
 
 def buzzer_command():
@@ -227,6 +255,43 @@ def cek_ragu(nama, nominal):
     else:
         append_admin_log(f"Foto {datetime.fromisoformat(meta['waktu']):%H.%M} dicek manual: bukan uang")
     return 200, "tersimpan"
+
+
+def baca_pengosongan():
+    try:
+        rows = json.loads(PENGOSONGAN_FILE.read_text(encoding="utf-8"))
+        return rows if isinstance(rows, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def kosongkan_kotak(petugas, dihitung=None, catatan=""):
+    """Pengurus mengeluarkan seluruh isi kotak. Isi tercatat (terkumpul) kembali ke 0 supaya dashboard
+    mulai menghitung isi kotak dari kosong; angka sebelumnya disimpan di hasil/pengosongan.json.
+    LCD tidak terpengaruh: LCD hanya menampilkan nominal infak yang baru masuk, bukan isi kotak.
+    dihitung = hasil hitung tangan (boleh kosong). Mengembalikan (kode HTTP, data)."""
+    petugas = " ".join(str(petugas or "").split())[:40]
+    catatan = " ".join(str(catatan or "").split())[:120]
+    if not petugas:
+        return 400, {"error": "nama petugas wajib diisi"}
+    if dihitung is not None and not 0 <= dihitung <= 1_000_000_000:
+        return 400, {"error": "hasil hitung tidak valid"}
+    with _kosong_lock:
+        with _lock:
+            tercatat = lcd_state["terkumpul"]
+            lcd_state["terkumpul"] = 0
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
+            TOTAL_FILE.write_text(json.dumps({"seq": lcd_state["seq"], "terkumpul": 0}), encoding="utf-8")
+        data = {"waktu": now().isoformat(timespec="seconds"), "tercatat": tercatat,
+                "dihitung": dihitung, "selisih": None if dihitung is None else dihitung - tercatat,
+                "petugas": petugas, "catatan": catatan}
+        rows = baca_pengosongan() + [data]
+        tmp = PENGOSONGAN_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(PENGOSONGAN_FILE)
+    hitung = "" if dihitung is None else f", dihitung {format_rp(dihitung)}"
+    append_admin_log(f"Kotak dikosongkan oleh {petugas}: tercatat {format_rp(tercatat)}{hitung}")
+    return 200, data
 
 
 def catat_koin(data):
@@ -570,8 +635,53 @@ class Handler(BaseHTTPRequestHandler):
     detector = None
     mpu_bundle = None
 
+    # Rute Web Push dipanggil dari browser (dashboard / service worker) di alamat lain, jadi perlu izin CORS.
+    # Hanya rute ini; rute /admin/ tetap tanpa CORS.
+    RUTE_PUSH = ("/push/kunci", "/push/daftar", "/push/hapus", "/alarm/status")
+
+    def do_OPTIONS(self):
+        if urlparse(self.path).path in self.RUTE_PUSH:
+            self.send_response(204)
+            self._cors()
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Max-Age", "86400")
+            self.end_headers()
+        else:
+            self.send_error(404)
+
+    def _cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+
+    def _handle_push(self, url):
+        if url.path == "/push/kunci":
+            self._send_json(200, {"kunci": web_push.vapid.publik}, cors=True)
+            return
+        if url.path == "/alarm/status":
+            self._send_json(200, pantau_alarm.status(), cors=True)
+            return
+        length = int(self.headers.get("Content-Length", 0))
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8")) if 0 < length <= 4096 else None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            data = None
+        if not isinstance(data, dict):
+            self._send_json(400, {"error": "body JSON tidak valid"}, cors=True)
+            return
+        if url.path == "/push/daftar":
+            ok = web_push.langganan.daftar(data.get("langganan") or {}, data.get("perangkat", ""))
+            if ok:
+                append_admin_log(f"Notifikasi alarm diaktifkan di perangkat: {str(data.get('perangkat', ''))[:60]}")
+            self._send_json(200 if ok else 400, {"ok": ok}, cors=True)
+        else:
+            web_push.langganan.hapus(str(data.get("endpoint") or ""))
+            self._send_json(200, {"ok": True}, cors=True)
+
     def do_POST(self):
         url = urlparse(self.path)
+        if url.path in ("/push/daftar", "/push/hapus"):
+            self._handle_push(url)
+            return
         if url.path == "/mpu/predict":
             self._handle_mpu_predict()
             return
@@ -657,15 +767,19 @@ class Handler(BaseHTTPRequestHandler):
         if length <= 0 or length > 4096:
             self._send_json(400, {"error": "body JSON kosong atau terlalu besar"})
             return
-        if self.mpu_bundle is None:
-            self._send_json(503, {"error": "model MPU tidak tersedia di server"})
-            return
-
         try:
             features = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(features, dict):
                 raise ValueError("body harus berupa objek JSON fitur MPU")
-            prediction = predict_mpu_features(features, bundle=self.mpu_bundle)
+            # Firmware baru menjalankan Random Forest di ESP32 sendiri dan mengirim hasilnya: server
+            # memakai label itu supaya dashboard dan notifikasi sama persis dengan bunyi buzzer.
+            # Firmware lama hanya mengirim fitur: server yang menebak.
+            prediction = label_dari_esp32(features)
+            if prediction is None:
+                if self.mpu_bundle is None:
+                    self._send_json(503, {"error": "model MPU tidak tersedia di server"})
+                    return
+                prediction = predict_mpu_features(features, bundle=self.mpu_bundle)
         except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as e:
             self._send_json(400, {"error": str(e)})
             return
@@ -693,7 +807,9 @@ class Handler(BaseHTTPRequestHandler):
         line = f"{result['waktu']} | label={result['label']} confidence={result['confidence']:.3f}"
         print(f"[MPU] {line}")
         append_mpu_log(line)
-        self._send_json(200, {**result, "buzzer": buzzer_command()})
+        perintah = buzzer_command()
+        pantau_alarm.catat(result["label"], float(result["confidence"]), buzzer_mati=(perintah == "mute"))
+        self._send_json(200, {**result, "buzzer": perintah})
 
     def _handle_admin(self, url):
         # presisi mikrodetik: dashboard membandingkan dengan waktu prediksi MPU di detik yang sama
@@ -710,11 +826,23 @@ class Handler(BaseHTTPRequestHandler):
                 terkumpul = lcd_state["terkumpul"]
             self._send_json(kode, {"pesan": pesan, "terkumpul": terkumpul})
             return
+        if url.path == "/admin/kosongkan":
+            q = parse_qs(url.query)
+            teks = q.get("dihitung", [""])[0].strip()
+            try:
+                dihitung = int(teks) if teks else None
+            except ValueError:
+                self._send_json(400, {"error": "hasil hitung harus angka"})
+                return
+            kode, data = kosongkan_kotak(q.get("petugas", [""])[0], dihitung, q.get("catatan", [""])[0])
+            self._send_json(kode, data)
+            return
         if url.path == "/admin/buzzer/stop":
             with _admin_lock:
                 admin_state["stop_pending_sejak"] = waktu
                 admin_state["stop_terakhir"] = waktu
             append_admin_log("Alarm dihentikan dari dashboard")
+            pantau_alarm.hentikan()
         elif url.path == "/admin/buzzer/mute":
             on = parse_qs(url.query).get("on", ["1"])[0] in ("1", "true", "on")
             with _admin_lock:
@@ -772,6 +900,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlparse(self.path)
+        if url.path in ("/push/kunci", "/alarm/status"):
+            self._handle_push(url)
+            return
         if url.path == "/lcd":
             with _lock:
                 d = dict(lcd_state)
@@ -792,6 +923,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if url.path == "/donasi/history":
             self._send_json(200, parse_money_log())
+            return
+        if url.path == "/pengosongan":
+            self._send_json(200, baca_pengosongan())
             return
         if url.path == "/admin/state":
             with _lock:
@@ -834,9 +968,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _send_json(self, status, data):
+    def _send_json(self, status, data, cors=False):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
+        if cors:
+            self._cors()
+            self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -870,4 +1007,5 @@ if __name__ == "__main__":
     print(f"Server jalan. Di secrets.h (esp32_cam & esp32_main): SECRET_SERVER = \"http://{ip}:{PORT}\"")
     print(f"Terkumpul sejauh ini: Rp{lcd_state['terkumpul']:,} (reset semua data: python scripts/reset_data.py)".replace(",", "."))
     print(f"Foto: {PHOTO_DIR}  |  Hasil: {OUT_DIR}  |  MPU: POST /mpu/predict  |  Browser: http://localhost:{PORT}")
+    print(f"Notifikasi alarm (Web Push): {len(web_push.langganan.semua())} perangkat pengurus terdaftar")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

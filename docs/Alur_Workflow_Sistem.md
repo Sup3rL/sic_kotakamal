@@ -13,12 +13,12 @@ Dokumen ini menjelaskan alur kerja lengkap dari awal hingga akhir beserta bagaim
 | **Perekam Dataset** | [scripts/record.py](../scripts/record.py) | Rekam stream `[FEAT]` (1 Hz) dan `[RAW]` (50 Hz) dari `esp32_main.ino` lewat Serial USB ke `data/` |
 | **Cleaning Dataset** | [scripts/clean_data.py](../scripts/clean_data.py) | Bersihkan data servo, transisi, format, & validasi label dari `data/` ke `data_bersih/` |
 | **Training MPU** | [ai/mpu6050/train.py](../ai/mpu6050/train.py) | Latih & evaluasi Random Forest (`3-fold StratifiedGroupKFold` per sesi) → simpan `mpu6050_rf.joblib`, laporan JSON, & `mpu_model.h` |
-| **Ekspor ke ESP32** | [ai/mpu6050/ekspor_esp32.py](../ai/mpu6050/ekspor_esp32.py) | Ubah model menjadi [mpu_model.h](../firmware/esp32_main/mpu_model.h). Belum dipakai `esp32_main.ino` |
+| **Ekspor ke ESP32** | [ai/mpu6050/ekspor_esp32.py](../ai/mpu6050/ekspor_esp32.py) | Ubah model menjadi [mpu_model.h](../firmware/esp32_main/mpu_model.h), yang dijalankan `esp32_main.ino` |
 | **Inferensi MPU** | [ai/mpu6050/predict.py](../ai/mpu6050/predict.py) | Muat `mpu6050_rf.joblib` dan jalankan prediksi 10 fitur gerakan |
 | **Inferensi Uang** | [ai/money/predict.py](../ai/money/predict.py) | Class `MoneyDetector` memakai `onnxruntime` + OpenCV; `server.py` memakai `uang_kertas_kotak_v3.onnx` |
 | **Server Pusat** | [server.py](../server.py) | Server HTTP port `8000`: satukan ESP32-CAM, ESP32 utama, kedua model AI, log/JSON hasil, dan dashboard web |
 | **Dashboard** | [dashboard.py](../dashboard.py) | Dashboard Streamlit untuk pengurus, membaca data dari `server.py` |
-| **Chatbot** | [asisten.py](../asisten.py) | Menjawab pertanyaan dari catatan kotak. Belum dipasang ke dashboard ([ASISTEN.md](ASISTEN.md)) |
+| **Chatbot** | [asisten.py](../asisten.py) | Menjawab pertanyaan dari catatan kotak, di halaman Tanya dashboard pengurus ([ASISTEN.md](ASISTEN.md)) |
 
 ---
 
@@ -80,7 +80,7 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
 2. **Pembersihan data ([scripts/clean_data.py](../scripts/clean_data.py)):**  
    Membaca `data/`, membuang baris ketika servo aktif (`+ 1 detik` sesudahnya), memotong `2 detik` awal & akhir sesi, memvalidasi label terhadap kemiringan/gerakan, lalu menulis hasil bersih ke `data_bersih/` dan `data_bersih/ringkasan_cleaning.csv`.
 3. **Training & evaluasi ([ai/mpu6050/train.py](../ai/mpu6050/train.py)):**  
-   Melatih `RandomForestClassifier` dari `data_bersih/<Label>.csv`, mengevaluasi dengan `3-fold StratifiedGroupKFold` berdasarkan `sesi` (anti-leakage), lalu menyimpan model final (`mpu6050_rf.joblib`) dan laporan metrik (`mpu6050_rf_evaluation.json`). Script juga membuat `firmware/esp32_main/mpu_model.h`, yang belum dipakai firmware.
+   Melatih `RandomForestClassifier` dari `data_bersih/<Label>.csv`, mengevaluasi dengan `3-fold StratifiedGroupKFold` berdasarkan `sesi` (anti-leakage), lalu menyimpan model final (`mpu6050_rf.joblib`) dan laporan metrik (`mpu6050_rf_evaluation.json`). Script juga membuat `firmware/esp32_main/mpu_model.h`, yang dijalankan ESP32 main.
 
 ---
 

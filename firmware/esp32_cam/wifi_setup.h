@@ -12,11 +12,19 @@
  * boot), and a board without a button that never got online since boot (opens after PORTAL_BOOT_MS).
  * The page closes after PORTAL_S seconds and the saved Wi-Fi is tried again.
  *
+ * Server address (typed on the same page, no new flash needed when it changes):
+ *   "192.168.1.10"           -> http://192.168.1.10:8000      server.py on a laptop in the same Wi-Fi
+ *   "nama-server.vercel.app" -> https://nama-server.vercel.app online server (HTTPS, port 443)
+ * HTTPS is encrypted. The server's certificate is checked only when secrets.h defines SECRET_SERVER_CA
+ * (see secrets.example.h); without it the connection is still encrypted but the ESP32 trusts any server
+ * at that address.
+ *
  * Define PORTAL_NAME and PORTAL_BUTTON (-1 = none) before including this file.
  */
 #pragma once
 #include <WiFi.h>
 #include <WiFiManager.h>
+#include <WiFiClientSecure.h>
 #include <Preferences.h>
 
 #if __has_include("secrets.h")
@@ -41,9 +49,12 @@ const uint32_t PORTAL_BOOT_MS     = 300000;  // no button + never connected sinc
 const uint32_t PORTAL_S           = 120;     // page closes after this long without a visitor
 const uint32_t PORTAL_HOLD_MS     = 3000;    // hold the button this long to open the page
 
-char serverUrl[64] = SECRET_SERVER;          // e.g. http://192.168.1.10:8000
+const size_t SERVER_URL_MAX = 128;           // online addresses are longer than a laptop IP
+char serverUrl[SERVER_URL_MAX] = SECRET_SERVER;   // e.g. http://192.168.1.10:8000 or https://nama.vercel.app
 WiFiManager wm;
-WiFiManagerParameter serverParam("server", "Alamat server (IP laptop), contoh 192.168.1.10", "", 63);
+WiFiManagerParameter serverParam("server",
+  "Alamat server: IP laptop (contoh 192.168.1.10) atau alamat online (contoh nama-server.vercel.app)", "",
+  SERVER_URL_MAX - 1);
 Preferences netPrefs;
 bool netSaved = false;                       // true = use what the phone page saved, not secrets.h
 bool netConnected = false, netEverConnected = false, netWantPortal = false;
@@ -54,14 +65,50 @@ bool portalActive() { return wm.getConfigPortalActive(); }
 bool portalNeedsAttention() { return portalActive() && (netWantPortal || !netEverConnected); }
 bool wifiHasCredentials() { return netSaved ? wm.getWiFiIsSaved() : SECRET_WIFI_SSID[0] != 0; }
 
-// "192.168.1.10" -> "http://192.168.1.10:8000"
+// A host in the local network: an IPv4 address, a name without a dot, or a .local name.
+bool serverHostIsLocal(String host) {
+  host.toLowerCase();
+  if (host.endsWith(".local") || host.indexOf('.') < 0) return true;
+  for (unsigned i = 0; i < host.length(); i++)
+    if (!isDigit(host[i]) && host[i] != '.') return false;
+  return true;
+}
+
+// "192.168.1.10"           -> "http://192.168.1.10:8000"   (laptop: plain HTTP, server.py port)
+// "nama-server.vercel.app" -> "https://nama-server.vercel.app"
+// "http://nama-server.vercel.app" -> "https://nama-server.vercel.app" (online servers only answer HTTPS;
+//                              an online address WITH a port, e.g. http://1.2.3.4:8000, is kept as typed)
 String normalizeServer(String s) {
   s.trim();
   while (s.endsWith("/")) s.remove(s.length() - 1);
   if (!s.length()) return s;
-  if (s.indexOf("://") < 0) s = "http://" + s;
-  if (s.indexOf(':', s.indexOf("://") + 3) < 0) s += ":8000";
-  return s;
+  int sep = s.indexOf("://");
+  String scheme = sep < 0 ? "" : s.substring(0, sep);
+  String rest = sep < 0 ? s : s.substring(sep + 3);
+  scheme.toLowerCase();
+  int slash = rest.indexOf('/');
+  String hostPort = slash < 0 ? rest : rest.substring(0, slash);
+  String path = slash < 0 ? "" : rest.substring(slash);
+  int colon = hostPort.indexOf(':');
+  String host = colon < 0 ? hostPort : hostPort.substring(0, colon);
+  bool hasPort = colon >= 0;
+  bool local = serverHostIsLocal(host);
+  if (scheme != "http" && scheme != "https") scheme = local ? "http" : "https";
+  if (scheme == "http" && !local && !hasPort) scheme = "https";
+  if (scheme == "http" && local && !hasPort) hostPort += ":8000";
+  return scheme + "://" + hostPort + path;
+}
+
+bool serverIsHttps() { return strncmp(serverUrl, "https://", 8) == 0; }
+
+// Settings for an HTTPS connection to server.py (online server).
+void serverTlsSetup(WiFiClientSecure& c) {
+#ifdef SECRET_SERVER_CA
+  c.setCACert(SECRET_SERVER_CA);             // checks that it really is our server
+#else
+  c.setInsecure();                           // encrypted, certificate not checked (see the top of this file)
+#endif
+  c.setHandshakeTimeout(12);                 // seconds; the ESP32 needs 1-3 s for a handshake
 }
 
 void onPortalSave() {
@@ -169,7 +216,7 @@ void wifiSetupTick(bool idle) {
     else open = PORTAL_BUTTON < 0 && !netEverConnected && now - netOfflineSince >= PORTAL_BOOT_MS;
   }
   if (open && idle) {
-    serverParam.setValue(serverUrl, 63);
+    serverParam.setValue(serverUrl, SERVER_URL_MAX - 1);
     wm.startConfigPortal(PORTAL_NAME, SECRET_PORTAL_PASS);
     Serial.printf("[WIFI]   setup page OPEN: join Wi-Fi \"%s\" on a phone, then open http://192.168.4.1\n", PORTAL_NAME);
     return;

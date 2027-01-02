@@ -13,11 +13,14 @@ Baca [Konteks.md](Konteks.md) untuk desain dan status proyek, [README.md](README
 - `ai/README.md`: ringkasan semua AI di proyek ini.
 - `ai/money/`: detektor dan model ONNX uang. `server.py` memakai `uang_kertas_kotak_v3.onnx`.
 - `ai/mpu6050/train.py`: latih dan evaluasi Random Forest dari `data_bersih/*.csv`, dengan split berdasarkan sesi. Sekaligus membuat `firmware/esp32_main/mpu_model.h`.
-- `ai/mpu6050/ekspor_esp32.py`: ubah model `.joblib` menjadi `mpu_model.h`. Header ini belum dipakai `esp32_main.ino`, jadi inferensi masih di laptop.
+- `ai/mpu6050/ekspor_esp32.py`: ubah model `.joblib` menjadi `mpu_model.h`. `esp32_main.ino` memakai header ini: gerakan ditebak di ESP32, server hanya menerima hasilnya.
 - `ai/mpu6050/predict.py`: loader dan fungsi inferensi MPU6050 yang dipakai endpoint HTTP server.
 - `ai/mpu6050/models/`: model MPU6050 dan laporan evaluasi.
-- `dashboard.py`: dashboard Streamlit; membaca data live dari `server.py` (`/dashboard.json`, `/mpu/history`).
-- `asisten.py`: tanya jawab catatan kotak; Gemini hanya memilih intent dan periode, angka dihitung Python. Belum dipasang ke dashboard. Panduan: `docs/ASISTEN.md`, uji: `scripts/uji_asisten.py`.
+- `dashboard.py`: dashboard Streamlit pengurus; membaca data live dari `server.py` (`/dashboard.json`, `/mpu/history`).
+- `dashboard_jamaah.py`: dashboard jemaah, hanya membaca (saldo, buku kas, bukti, perkembangan infak).
+- `tampilan/`: gaya bersama kedua dashboard (palet, banner, footer, CSS). `static/`: banner/footer + `sw-alarm.js`.
+- `notif_web.py`: notifikasi alarm Web Push ke semua perangkat pengurus (dipakai `server.py`).
+- `asisten.py`: tanya jawab catatan kotak; Gemini hanya memilih intent dan periode, angka dihitung Python. Terpasang di dashboard pengurus (tombol bulat kanan bawah, halaman Tanya). Panduan: `docs/ASISTEN.md`, uji: `scripts/uji_asisten.py`.
 - `scripts/uji_skenario.py`: uji skenario end-to-end bagian H, hasil ke `docs/hasil_uji/`.
 - `firmware/*/wifi_setup.h`: portal Wi-Fi + alamat server dari HP (WiFiManager); kedua salinan harus identik.
 - `firmware/*/secrets.h`: nilai awal Wi-Fi dan alamat server (git-ignored; template `secrets.example.h`).

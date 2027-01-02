@@ -1,5 +1,8 @@
 """
-Reset data kotak amal ke awal (dijalankan dari terminal, bukan dari dashboard).
+Hapus SEMUA data kotak amal (untuk membersihkan data uji coba sebelum kotak dipakai sungguhan).
+
+Untuk pengosongan kotak sehari-hari TIDAK perlu script ini: pakai tombol "Kosongkan kotak" di dashboard.
+Tombol itu menyimpan riwayat, sedangkan script ini menghapus semuanya.
 
     python scripts/reset_data.py            # minta konfirmasi dulu
     python scripts/reset_data.py --ya       # tanpa konfirmasi
@@ -12,8 +15,10 @@ Yang dihapus dari folder hasil/:
     mpu_log.txt        riwayat prediksi gerakan
     admin_log.txt      riwayat aksi pengurus (hentikan alarm, alarm on/off)
     pengeluaran.json   daftar pengeluaran / alokasi dana
+    pengosongan.json   riwayat pengosongan kotak
     <kamera>/*.jpg     foto berkotak hasil deteksi
     ragu/              foto yang nominalnya ragu beserta hasil cek manual pengurus
+    bukti/             foto bukti pengeluaran (nota, kwitansi, serah terima)
 Kategori pengeluaran buatan pengurus (kategori.json) tetap disimpan.
 Lalu hasil/admin.json ditulis ulang dengan waktu reset, supaya dashboard menampilkan
 "Infak terkumpul sejak <waktu reset>".
@@ -33,7 +38,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HASIL = ROOT / "hasil"
 PHOTOS = ROOT / "photos"
-FILE_DATA = ["total.json", "log.txt", "latest.json", "mpu_log.txt", "admin_log.txt", "pengeluaran.json"]
+FILE_DATA = ["total.json", "log.txt", "latest.json", "mpu_log.txt", "admin_log.txt", "pengeluaran.json",
+             "pengosongan.json"]
 
 
 def server_menyala() -> bool:

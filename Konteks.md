@@ -56,14 +56,14 @@ menghitung uang; alarm gerakan adalah pendukung.
 | Servo | **MG996R** memiringkan nampan (`TRAY_FLAT` 180° → `TRAY_DUMP` 90°) agar uang turun ke brankas. **Servo kedua** menutup celah atas selama nampan miring. Foto ulang/goyang nampan **belum** diimplementasi |
 | Pembaca nominal | **ESP32-CAM + YOLO26n (ONNX)**. Model aktif `uang_kertas_kotak_v3.onnx` (7 kelas uang kertas `k1000 … k100000`, fine-tune dengan foto kotak sendiri; koin tidak dibaca kamera). Hasil pada 413 foto kotak: 410 benar, sebelumnya 324. Ambang yakin 0,65; status per foto `ok` / `ragu` / `kosong`; total terkumpul hanya menjumlah status `ok`. foto `ragu` dicek pengurus di dashboard. Gemini tidak dipakai untuk membaca uang |
 | Koin | Lubang koin sendiri dengan acceptor **CH-926**: jumlah pulsa menentukan nominal (tabel `COINS` di firmware), koin langsung jatuh ke tempat koin tanpa foto, dikirim lewat `POST /coin`. Pemilah koin mekanis tidak dibuat |
-| Model keamanan | **Random Forest 4 kelas** (`Normal`, `Diguncang`, `Diangkat`, `Terguling`) dari 10 fitur MPU6050 per detik (window 50 sampel @50 Hz), 50 pohon dengan kedalaman maksimal 10. Versi C untuk ESP32 sudah dibuat (`mpu_model.h`), tetapi belum dipakai `esp32_main.ino`. MPU6050 dan buzzer sudah terpasang |
+| Model keamanan | **Random Forest 4 kelas** (`Normal`, `Diguncang`, `Diangkat`, `Terguling`) dari 10 fitur MPU6050 per detik (window 50 sampel @50 Hz), 50 pohon dengan kedalaman maksimal 10. Versi C-nya (`mpu_model.h`) dijalankan langsung oleh `esp32_main.ino`. MPU6050 dan buzzer sudah terpasang |
 | Respons aktuator | Kelas bahaya dengan confidence ≥ 0,65 dua kali berturut-turut → buzzer GPIO 4 (pola per kelas) + LCD `PERINGATAN! / Kotak <Kelas>`. Mati setelah 2× `Normal` atau server diam > 10 detik. Fitur dilewati saat servo bergerak |
 | Kepenuhan | Dua VL53L0X: tempat uang kertas (kalibrasi: kosong 180 mm, penuh 40 mm) dan tempat koin (**belum dikalibrasi**); ≥ 90% → LCD `KOTAK PENUH` atau `KOIN PENUH / Hubungi pengurus` |
 | Komunikasi | HTTP melalui Wi-Fi lokal: ESP32-CAM `POST /capture?cam=top`, ESP32 utama `POST /mpu/predict`, `POST /coin`, dan `GET /lcd`; dashboard `GET /dashboard.json`, `GET /mpu/history`. MQTT tidak dipakai |
-| Server & inference | `server.py` (Python `http.server`, port 8000) di **laptop** menjalankan kedua model; bukan FastAPI. Kalau server atau Wi-Fi mati, alarm ikut tidak bekerja |
+| Server & inference | `server.py` (Python `http.server`, port 8000) menjalankan model uang (YOLO); bukan FastAPI. Model gerakan berjalan di ESP32 main (`mpu_model.h`), jadi alarm tetap bekerja walaupun server atau Wi-Fi mati. ESP32 bisa memakai server di laptop (HTTP) atau server online (HTTPS); alamatnya diisi dari HP |
 | Penyimpanan | File di `hasil/` (tidak di-commit): `log.txt` (deteksi uang), `mpu_log.txt`, `latest.json`, `total.json`, foto berkotak; foto asli di `photos/`. Belum ada SQLite dan belum ada antrean offline di ESP32 |
-| Dashboard | Streamlit `dashboard.py`: satu halaman untuk pengurus, data live dari `server.py` (refresh 1 detik): infak, status kotak, isi brankas, alarm, cek foto ragu, pengeluaran, riwayat. Mode Simulasi dan tab evaluasi model sudah dihapus (commit `8c1c08f`). Dashboard belum memakai LLM |
-| Chatbot | `asisten.py` ("Tanya infaQu"): Gemini 3.5 Flash-Lite memilih maksud dan periode pertanyaan, Python yang menghitung. Belum dipasang ke dashboard dan belum diuji dengan Gemini asli. Kunci API hanya di `.streamlit/secrets.toml` |
+| Dashboard | Streamlit `dashboard.py` untuk pengurus, data live dari `server.py` (refresh default 2 detik): infak, status kotak, isi brankas, kosongkan kotak, alarm + notifikasi Web Push, cek foto ragu, pengeluaran + bukti, laporan Excel, riwayat, chatbot. `dashboard_jamaah.py` untuk jemaah (hanya membaca). Mode Simulasi dan tab evaluasi model sudah dihapus (commit `8c1c08f`). Chatbot LLM ada di halaman Tanya |
+| Chatbot | `asisten.py` ("Tanya infaQu"): Gemini 3.5 Flash-Lite memilih maksud dan periode pertanyaan, Python yang menghitung. Sudah dipasang di dashboard pengurus (halaman Tanya), belum diuji dengan Gemini asli. Kunci API hanya di `.streamlit/secrets.toml` |
 | Kredensial | Wi-Fi dan alamat server bisa diatur dari HP lewat portal WiFiManager (`firmware/*/wifi_setup.h`); nilai awalnya di `firmware/*/secrets.h` (diabaikan git; template `secrets.example.h`). Password lama masih ada di riwayat git repo publik, jadi password hotspot sebaiknya diganti |
 
 ### Sudah dikonfirmasi tim (tidak perlu diubah)
@@ -107,12 +107,12 @@ data/                            # fitur dan sampel 50 Hz sebelum cleaning + log
 data_bersih/                     # fitur dan sampel 50 Hz setelah cleaning + ringkasan_cleaning.csv
 docs/                            # HOW_TO_USE, alur workflow, laporan, skema rangkaian, naskah video, guideline SIC
 firmware/esp32_main/esp32_main.ino  # ESP32 utama (+ secrets.example.h)
-firmware/esp32_main/mpu_model.h     # model gerakan versi C (dibuat otomatis, belum dipakai)
+firmware/esp32_main/mpu_model.h     # model gerakan versi C, dijalankan ESP32 main (dibuat otomatis)
 firmware/esp32_cam/esp32_cam.ino    # ESP32-CAM: foto saat trigger, HTTP POST ke server (+ secrets.example.h)
 scripts/                         # record, clean_data, uji_skenario, uji_asisten, reset_data, hapus_sesi, hapus_kolom_orang
 server.py                        # server HTTP: deteksi uang + klasifikasi MPU + endpoint dashboard
 dashboard.py                     # dashboard Streamlit (live dari server.py)
-asisten.py                       # chatbot tanya jawab catatan kotak (belum dipasang)
+asisten.py                       # chatbot tanya jawab catatan kotak (halaman Tanya di dashboard pengurus)
 photos/                          # foto hasil capture
 ```
 
@@ -144,7 +144,8 @@ membaca respons prediksi, lalu mengendalikan buzzer dan LCD.
 - [ ] Jalankan `scripts/uji_skenario.py` di perangkat, isi tabel pengujian (bagian H) + foto/video bukti
 - [ ] Video Pitch dan PCA Stage 4
 - [ ] Pasang chatbot ke dashboard, lalu uji dengan Gemini asli (`scripts/uji_asisten.py --gemini`)
-- [ ] Pakai `mpu_model.h` di `esp32_main.ino` supaya alarm tetap bekerja tanpa server
+- [x] Pakai `mpu_model.h` di `esp32_main.ino` supaya alarm tetap bekerja tanpa server
+- [x] Firmware bisa tersambung ke server online (HTTPS) tanpa flash ulang saat alamat berubah
 - [ ] Kalibrasi VL53L0X tempat koin
 - [ ] Uji model uang dengan lembar uang lain yang belum pernah difoto
 - [ ] Ganti nama menjadi infaQu di dashboard, portal Wi-Fi, dan LCD

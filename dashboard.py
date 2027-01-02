@@ -1,14 +1,15 @@
-"""Dashboard pengurus Kotak Amal Cerdas (SIC Batch 8 Stage 3).
+"""Dashboard pengurus Kotak Amal Cerdas (SIC Batch 8, tim besokkamis).
 
-Satu halaman untuk pengurus masjid, memenuhi guideline bagian G:
+Satu halaman untuk pengurus masjid:
     - data sensor real-time : kemiringan, getaran, putaran dari MPU6050 (10 fitur lengkap di "Detail sensor")
     - hasil prediksi model  : status kotak Normal / Diguncang / Diangkat / Terguling + keyakinan
     - grafik historis       : gerakan 10 menit terakhir, infak 7 hari terakhir
     - tanpa MQTT            : data diambil lewat HTTP dari server.py
-Ditambah: total infak dan saldo (sorotan utama), isi kotak amal, pengaturan alarm (on/off, hentikan
-alarm), foto yang nominalnya ragu untuk dicek manual, pengeluaran / alokasi dana (tambah, ubah, hapus,
-kategori sendiri, tidak boleh melebihi infak terkumpul), dan aktivitas terakhir.
-Reset semua data dilakukan dari terminal: python scripts/reset_data.py
+Ditambah: saldo kas infak (sorotan utama), foto yang nominalnya belum terbaca untuk dicek manual, isi kotak,
+kosongkan kotak (dengan konfirmasi ketik kode), pengaturan alarm, buku kas pengeluaran, unduh laporan Excel,
+dan aktivitas terakhir. Tampilan menyesuaikan lebar layar: HP, HP lipat, tablet, laptop, dan monitor lebar.
+
+Menghapus SEMUA data uji coba tetap lewat terminal: python scripts/reset_data.py
 
 Jalankan dari root repository (server.py harus menyala lebih dulu):
     ai\\.venv\\Scripts\\python -m streamlit run dashboard.py      # Windows
@@ -21,6 +22,7 @@ import html
 import json
 import math
 import re
+import secrets
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -29,11 +31,16 @@ import pandas as pd
 import requests
 import streamlit as st
 
+import asisten
+import bukti
+from laporan_excel import buat_laporan
+
 ROOT = Path(__file__).resolve().parent
 OUT_DIR = ROOT / "hasil"
 PENGELUARAN_FILE = OUT_DIR / "pengeluaran.json"
 KATEGORI_FILE = OUT_DIR / "kategori.json"      # kategori tambahan buatan pengurus
 RAGU_DIR = OUT_DIR / "ragu"                     # foto yang nominalnya ragu (ditulis server.py)
+PENGOSONGAN_FILE = OUT_DIR / "pengosongan.json"  # riwayat pengosongan kotak (ditulis server.py)
 
 # ---------------------------------------------------------------- pengaturan
 NAMA_KOTAK = "Kotak Amal Cerdas"           # ganti dengan nama masjid, mis. "Kotak Amal Masjid Al-Ikhlas"
@@ -54,20 +61,10 @@ CONFIRM_COUNT = 2
 STALE_S = 10
 BUZZER_PATTERN = {"Diguncang": "beep cepat", "Diangkat": "beep berulang", "Terguling": "bunyi terus"}
 
-# Palet: zamrud malam (banner), hijau daun (aksi), mint pucat (latar), emas kubah (ilustrasi)
-ZAMRUD = "#0E3B2E"
-HIJAU_TUA = "#174D3B"
-HIJAU = "#1F7A55"
-LATAR = "#EEF5F0"
-EMAS = "#C9A24A"
-TEKS = "#10241B"
-TEKS_PUDAR = "#52665C"
-MERAH = "#B3412F"
-KUNING = "#8F6410"
+from tampilan.gaya import (EMAS, FONT_JUDUL, FONT_TEKS, HIJAU, HIJAU_TUA, KUNING, LATAR, MERAH,  # noqa: E402
+                           TEKS, TEKS_PUDAR, WARNA_BELUM, WARNA_KATEGORI, ZAMRUD, kotak_isi, kotak_miring)
+from tampilan import gaya  # noqa: E402
 CLASS_COLORS = {"Normal": HIJAU, "Diguncang": "#C8901F", "Diangkat": "#C2602F", "Terguling": MERAH}
-# Reem Kufi: Latin bergaya kufi (angka & judul). Readex Pro: teks. Keduanya dirancang bersama aksara Arab.
-FONT_JUDUL = "'Reem Kufi', 'Segoe UI', sans-serif"
-FONT_TEKS = "'Readex Pro', 'Segoe UI', system-ui, sans-serif"
 
 HARI = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Ahad"]
 BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus",
@@ -86,187 +83,14 @@ def pasang_css(css: str) -> None:
         st.markdown(css, unsafe_allow_html=True)
 
 
-# ---------------------------------------------------------------- gambar latar
-def _data_uri(svg: str) -> str:
-    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
-
-
-def _ilustrasi_masjid() -> str:
-    """Ilustrasi masjid (gambar sendiri, SVG) untuk banner. Kubah, dua menara, jendela berlampu,
-    pola bintang delapan, dan cahaya hangat di belakang kubah."""
-    jendela = "".join(
-        f'<path d="M{x},318 V272 a14,14 0 0 1 28,0 V318 Z" fill="#E9C873" opacity=".9"/>'
-        for x in (772, 820, 964, 1012))
-    def menara(x):
-        return (f'<rect x="{x}" y="120" width="24" height="215" fill="#0A2A20"/>'
-                f'<rect x="{x - 6}" y="170" width="36" height="9" rx="2" fill="#0A2A20"/>'
-                f'<rect x="{x - 6}" y="235" width="36" height="9" rx="2" fill="#0A2A20"/>'
-                f'<rect x="{x + 8}" y="190" width="8" height="18" rx="4" fill="#E9C873" opacity=".85"/>'
-                f'<path d="M{x - 2},120 L{x + 12},78 L{x + 26},120 Z" fill="#0A2A20"/>'
-                f'<line x1="{x + 12}" y1="78" x2="{x + 12}" y2="62" stroke="{EMAS}" stroke-width="2"/>'
-                f'<circle cx="{x + 12}" cy="57" r="5" fill="{EMAS}"/><circle cx="{x + 14.5}" cy="55.5" r="4.2" fill="#123F31"/>')
-    def kubah_kecil(cx, y, w):
-        return (f'<path d="M{cx - w / 2},{y} C{cx - w / 2},{y - w * .55} {cx - w * .12},{y - w * .62} {cx},{y - w * .82} '
-                f'C{cx + w * .12},{y - w * .62} {cx + w / 2},{y - w * .55} {cx + w / 2},{y} Z" fill="#0C3125"/>')
-    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" preserveAspectRatio="xMaxYMax slice">
-<defs>
- <linearGradient id="langit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{ZAMRUD}"/><stop offset="1" stop-color="#1A5A44"/></linearGradient>
- <radialGradient id="cahaya" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#F3D88E" stop-opacity=".45"/><stop offset="1" stop-color="#F3D88E" stop-opacity="0"/></radialGradient>
- <pattern id="bintang" width="56" height="56" patternUnits="userSpaceOnUse">
-  <g fill="none" stroke="{EMAS}" stroke-width="1" opacity=".22">
-   <rect x="16" y="16" width="24" height="24"/><rect x="16" y="16" width="24" height="24" transform="rotate(45 28 28)"/>
-   <path d="M0,28 H8 M48,28 H56 M28,0 V8 M28,48 V56"/></g></pattern>
- <linearGradient id="pudar" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset=".55" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
- <mask id="m"><rect width="1200" height="340" fill="url(#pudar)"/></mask>
-</defs>
-<rect width="1200" height="340" fill="url(#langit)"/>
-<rect width="1200" height="340" fill="url(#bintang)" mask="url(#m)"/>
-<circle cx="892" cy="170" r="210" fill="url(#cahaya)"/>
-<path d="M0,300 C220,270 420,292 640,276 S1000,282 1200,268 V340 H0 Z" fill="#164C3A" opacity=".7"/>
-{kubah_kecil(700, 236, 96)}<rect x="650" y="236" width="100" height="99" fill="#0C3125"/>
-{kubah_kecil(1084, 236, 96)}<rect x="1034" y="236" width="100" height="99" fill="#0C3125"/>
-<rect x="742" y="214" width="300" height="121" fill="#0E3A2C"/>
-<rect x="796" y="186" width="192" height="30" fill="#0C3125"/>
-<path d="M786,188 C786,120 850,104 892,58 C934,104 998,120 998,188 Z" fill="#0F3F30"/>
-<path d="M812,188 C812,140 858,122 892,86" fill="none" stroke="{EMAS}" stroke-opacity=".35" stroke-width="2"/>
-<line x1="892" y1="58" x2="892" y2="34" stroke="{EMAS}" stroke-width="2.5"/>
-<circle cx="892" cy="27" r="8" fill="{EMAS}"/><circle cx="895.5" cy="25" r="6.8" fill="{ZAMRUD}"/>
-{jendela}
-<path d="M872,335 V268 a20,20 0 0 1 40,0 V335 Z" fill="#E9C873"/>
-{menara(612)}{menara(1150)}
-<rect y="332" width="1200" height="8" fill="#08241B"/>
-</svg>"""
-    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
-
-
+# ---------------------------------------------------------------- gambar & gaya (tampilan/gaya.py)
 @st.cache_data
-def latar_halaman() -> str:
-    """Latar seluruh halaman: pola girih bintang delapan yang samar + siluet deretan kubah dan menara
-    di bawah layar (tidak ikut ter-scroll)."""
-    # ubin 96x96: bintang delapan di tengah, garis jalinan ke tepi, bintang kecil di sudut
-    pola = f"""<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
-<g fill="none" stroke="{HIJAU}" stroke-width="1.1" opacity=".10">
- <rect x="30" y="30" width="36" height="36"/><rect x="30" y="30" width="36" height="36" transform="rotate(45 48 48)"/>
- <circle cx="48" cy="48" r="8"/>
- <path d="M48,22.5 L48,0 M48,73.5 L48,96 M22.5,48 L0,48 M73.5,48 L96,48"/>
- <path d="M30,30 L18,18 M66,30 L78,18 M30,66 L18,78 M66,66 L78,78"/>
- <path d="M0,10 L10,0 M86,0 L96,10 M0,86 L10,96 M96,86 L86,96"/>
- <rect x="-7" y="-7" width="14" height="14" transform="rotate(45 0 0)"/><rect x="89" y="-7" width="14" height="14" transform="rotate(45 96 0)"/>
- <rect x="-7" y="89" width="14" height="14" transform="rotate(45 0 96)"/><rect x="89" y="89" width="14" height="14" transform="rotate(45 96 96)"/>
-</g></svg>"""
-
-    def kubah(cx, base, w, h):
-        return (f'<path d="M{cx - w / 2},{base} C{cx - w / 2},{base - h * .62} {cx - w * .14},{base - h * .74} {cx},{base - h} '
-                f'C{cx + w * .14},{base - h * .74} {cx + w / 2},{base - h * .62} {cx + w / 2},{base} Z"/>'
-                f'<rect x="{cx - 1.2}" y="{base - h - 14}" width="2.4" height="14"/>'
-                f'<circle cx="{cx}" cy="{base - h - 18}" r="4"/>')
-
-    def menara(x, top, w=16):
-        return (f'<rect x="{x}" y="{top}" width="{w}" height="{240 - top}"/>'
-                f'<rect x="{x - 4}" y="{top + 30}" width="{w + 8}" height="6" rx="2"/>'
-                f'<path d="M{x - 1},{top} L{x + w / 2},{top - 30} L{x + w + 1},{top} Z"/>'
-                f'<rect x="{x + w / 2 - 1}" y="{top - 44}" width="2" height="14"/>')
-
-    # tiga masjid di kejauhan (lebih pucat) dan dua di depan, di kanvas lebar 1600x240
-    jauh = (kubah(260, 200, 120, 90) + '<rect x="190" y="200" width="140" height="40"/>' + menara(176, 120, 12) + menara(336, 120, 12)
-            + kubah(820, 196, 150, 110) + '<rect x="730" y="196" width="180" height="44"/>' + menara(712, 96, 13) + menara(918, 96, 13)
-            + kubah(1380, 202, 110, 84) + '<rect x="1316" y="202" width="128" height="38"/>' + menara(1452, 126, 12))
-    dekat = (kubah(520, 210, 170, 120) + kubah(445, 214, 70, 50) + kubah(595, 214, 70, 50)
-             + '<rect x="400" y="210" width="240" height="30"/>' + menara(384, 88) + menara(640, 88)
-             + kubah(1110, 212, 140, 104) + '<rect x="1030" y="212" width="160" height="28"/>' + menara(1012, 110) + menara(1194, 110))
-    siluet = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 240" preserveAspectRatio="xMidYMax meet">
-<g fill="#D3E6DA">{jauh}</g><g fill="#C3DCCC">{dekat}</g>
-<path d="M0,226 C300,214 520,232 800,222 S1300,214 1600,224 V240 H0 Z" fill="#C3DCCC"/></svg>"""
-    return (f"url('{_data_uri(siluet)}') center bottom / 100% auto no-repeat fixed, "
-            f"url('{_data_uri(pola)}') repeat, {LATAR}")
+def gambar() -> dict:
+    return gaya.gambar() | {"bintang": gaya.bintang8()}
 
 
-@st.cache_data
-def latar_banner() -> str:
-    """Foto sendiri di assets/masjid.jpg (opsional) dengan lapisan hijau; kalau tidak ada, ilustrasi SVG."""
-    foto = ROOT / "assets" / "masjid.jpg"
-    if foto.is_file():
-        data = base64.b64encode(foto.read_bytes()).decode()
-        return (f"linear-gradient(90deg, rgba(14,59,46,.94) 0%, rgba(14,59,46,.78) 45%, rgba(14,59,46,.25) 100%), "
-                f"url('data:image/jpeg;base64,{data}') center/cover no-repeat")
-    return (f"linear-gradient(90deg, {ZAMRUD} 0%, {ZAMRUD} 34%, rgba(14,59,46,.55) 52%, rgba(14,59,46,0) 70%), "
-            f"url('{_ilustrasi_masjid()}') right bottom/auto 100% no-repeat, {ZAMRUD}")
-
-
-pasang_css(f"""
-<style>
-  @import url('https://fonts.googleapis.com/css2?family=Reem+Kufi:wght@400;500;600;700&family=Readex+Pro:wght@300;400;500;600&display=swap');
-  .stApp {{ background: {latar_halaman()}; }}
-  header[data-testid="stHeader"], [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"],
-  [data-testid="collapsedControl"] {{ display: none !important; }}
-  .stApp p, .stApp li, .stApp label, .stApp button, .stApp input, .stApp td, .stApp th,
-  .stApp h1, .stApp h2, .stApp h3, .stApp h4,
-  [data-testid="stMetricLabel"], [data-testid="stMarkdownContainer"] {{ font-family: {FONT_TEKS} !important; }}
-  .block-container {{ padding-top: 1.6rem; padding-bottom: 9rem; max-width: 1200px; }}
-  h3 {{ font-family: {FONT_JUDUL} !important; color: {HIJAU_TUA}; font-weight: 600 !important;
-        font-size: 1.25rem !important; padding-top: .1rem !important; }}
-  [data-stale="true"] {{ opacity: 1 !important; transition: none !important; }}   /* jangan pudar tiap refresh */
-
-  /* sorotan utama: uang terkumpul */
-  .hero {{ border-radius: 20px; padding: 1.5rem 2rem 1.6rem; color: #fff; min-height: 230px;
-           display: flex; flex-direction: column; justify-content: space-between; }}
-  .hero .nama {{ font-family: {FONT_JUDUL}; font-size: 1.15rem; color: #EBDDB4; letter-spacing: .01em; }}
-  .hero .tgl {{ color: #B9D4C6; font-size: .85rem; }}
-  .hero .label {{ color: #CFE3D7; font-size: 1rem; margin-top: 1.3rem; }}
-  .hero .total {{ font-family: {FONT_JUDUL}; font-weight: 600; font-size: 4.6rem; line-height: 1; margin: .1rem 0 .45rem; }}
-  .hero .total small {{ font-size: .5em; font-weight: 500; margin-right: .12em; color: #EBDDB4; }}
-  .hero .ket {{ color: #CFE3D7; font-size: .92rem; }}
-  .hero .ket b {{ color: #fff; font-weight: 500; }}
-  .hero .cek {{ color: #F3D88E; }}
-  @media (max-width: 760px) {{ .hero .total {{ font-size: 3rem; }} .hero {{ padding: 1.2rem; }} }}
-
-  /* kartu pendukung */
-  .kartu {{ background: rgba(255,255,255,.72); border: 1px solid rgba(31,122,85,.18); border-radius: 16px;
-            padding: 1rem 1.2rem; margin-bottom: .6rem; }}
-  .kartu .k {{ color: {TEKS_PUDAR}; font-size: .85rem; }}
-  .kartu .v {{ font-family: {FONT_JUDUL}; font-weight: 600; font-size: 1.9rem; line-height: 1.1; margin: .1rem 0 .2rem; }}
-  .kartu .s {{ color: {TEKS_PUDAR}; font-size: .84rem; line-height: 1.45; }}
-  .titik {{ display: inline-block; width: .6em; height: .6em; border-radius: 50%; margin-right: .4em;
-            vertical-align: .15em; }}
-  .bacaan {{ display: flex; gap: 1.3rem; margin-top: .7rem; padding-top: .6rem; border-top: 1px solid rgba(31,122,85,.15); }}
-  .bacaan .n {{ font-size: 1rem; font-weight: 500; color: {TEKS}; font-variant-numeric: tabular-nums; }}
-  .bacaan .l {{ font-size: .74rem; color: {TEKS_PUDAR}; }}
-  .isi {{ display: flex; gap: 1rem; align-items: center; }}
-  .tabung {{ width: 44px; height: 92px; border: 2px solid {HIJAU_TUA}; border-radius: 8px; position: relative;
-             overflow: hidden; background: #fff; flex: none; }}
-  .tabung::before {{ content: ""; position: absolute; top: 7px; left: 11px; right: 11px; height: 3px;
-                     border-radius: 2px; background: {HIJAU_TUA}; z-index: 1; }}
-  .tabung > div {{ position: absolute; left: 0; right: 0; bottom: 0; }}
-  .kategori {{ list-style: none; padding: 0; margin: .8rem 0 0; border-top: 1px solid rgba(31,122,85,.15); }}
-  .kategori li {{ padding: .45rem 0 0; }}
-  .kategori .nm {{ display: flex; justify-content: space-between; font-size: .84rem; color: {TEKS}; }}
-  .kategori .nm span:last-child {{ font-variant-numeric: tabular-nums; color: {TEKS_PUDAR}; }}
-  .kategori .bar {{ height: 5px; background: rgba(31,122,85,.12); border-radius: 3px; margin-top: .25rem; }}
-  .kategori .bar > div {{ height: 100%; background: {HIJAU}; border-radius: 3px; }}
-  .kategori .rinci {{ display: flex; justify-content: space-between; gap: .8rem; font-size: .78rem;
-                      color: {TEKS_PUDAR}; padding: .2rem 0 0 .7rem; line-height: 1.35; }}
-  .kategori .rinci span:first-child {{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
-  .kategori .rinci span:last-child {{ flex: none; font-variant-numeric: tabular-nums; }}
-  .kategori .rinci.lain {{ font-style: italic; }}
-  .kategori li + li {{ margin-top: .35rem; }}
-  .kosong-ragu {{ color: {TEKS_PUDAR}; font-size: .9rem; padding: .9rem 1.1rem; border-radius: 12px;
-                  border: 1px dashed rgba(31,122,85,.3); background: rgba(255,255,255,.5); }}
-  .hero .minus, .hero .total.minus {{ color: #F3B4A8; }}
-  .judul-kartu {{ font-family: {FONT_JUDUL}; font-weight: 600; font-size: 1.05rem; color: {HIJAU_TUA}; }}
-
-  .umpan {{ list-style: none; padding: 0; margin: .2rem 0 0; }}
-  .umpan li {{ display: grid; grid-template-columns: 3rem 12px 1fr; gap: .55rem; align-items: baseline;
-               padding: .5rem 0; border-bottom: 1px solid rgba(31,122,85,.14); }}
-  .umpan li:last-child {{ border-bottom: none; }}
-  .umpan .w {{ color: {TEKS_PUDAR}; font-size: .84rem; font-variant-numeric: tabular-nums; }}
-  .umpan .d {{ width: 9px; height: 9px; border-radius: 50%; display: inline-block; }}
-  .umpan .t {{ color: {TEKS}; font-size: .9rem; line-height: 1.35; }}
-  .umpan .t span {{ color: {TEKS_PUDAR}; font-size: .8rem; }}
-
-  div[data-testid="stMetricValue"] {{ font-family: {FONT_JUDUL} !important; font-weight: 600; color: {HIJAU_TUA}; }}
-</style>
-""")
-
+G = gambar()
+pasang_css(gaya.css(G))
 
 # ---------------------------------------------------------------- utilitas
 def format_rp(n) -> str:
@@ -387,15 +211,23 @@ def hapus_kategori(nama: str) -> None:
 
 
 def baca_pengeluaran() -> pd.DataFrame:
+    """Pengeluaran + data bukti. Baris lama tanpa id diberi id tetap (disimpan sekali) supaya fotonya bisa dikaitkan."""
     try:
         rows = json.loads(PENGELUARAN_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         rows = []
-    df = pd.DataFrame(rows, columns=["tanggal", "peruntukan", "kategori", "nominal"])
+    if any(not r.get("id") for r in rows):
+        for r in rows:
+            r["id"] = r.get("id") or bukti.id_baru()
+        _tulis_json(PENGELUARAN_FILE, rows)
+    df = pd.DataFrame(rows, columns=bukti.KOLOM)
     df["tanggal"] = pd.to_datetime(df["tanggal"], errors="coerce").dt.date
-    df["peruntukan"] = df["peruntukan"].fillna("").astype(str)
-    df["kategori"] = df["kategori"].fillna("").astype(str)
+    for k in ("id", "peruntukan", "kategori", "bukti_jenis", "alasan"):
+        df[k] = df[k].fillna("").astype(str)
+    df["bukti_privat"] = df["bukti_privat"].fillna(False).astype(bool)
     df["nominal"] = pd.to_numeric(df["nominal"], errors="coerce").fillna(0).astype(int)
+    df["bukti_status"] = [bukti.singkat(r) for r in df.to_dict("records")]      # kolom tabel (pendek)
+    df["bukti_teks"] = [bukti.teks(r) for r in df.to_dict("records")]           # Excel (lengkap)
     return df.sort_values("tanggal", ascending=False, na_position="last").reset_index(drop=True)
 
 
@@ -410,6 +242,7 @@ def simpan_pengeluaran(df: pd.DataFrame, batas: int | None = None, total_lama: i
     mengurangi total, mis. menghapus baris, supaya data lama tetap bisa dirapikan)."""
     salah, rows = [], []
     kategori_sah = {k.lower(): k for k in daftar_kategori()}
+    tersimpan = {r["id"]: r for r in _baca_json_pengeluaran() if r.get("id")}
     for i, r in enumerate(df.itertuples(index=False), start=1):
         peruntukan = "" if pd.isna(r.peruntukan) else str(r.peruntukan).strip()
         if not peruntukan and (pd.isna(r.nominal) or not r.nominal):
@@ -424,15 +257,64 @@ def simpan_pengeluaran(df: pd.DataFrame, batas: int | None = None, total_lama: i
         if pd.isna(r.nominal) or int(r.nominal) <= 0:
             salah.append(f"Baris {i}: nominal harus lebih dari Rp0.")
         if not salah:
-            rows.append({"tanggal": pd.Timestamp(r.tanggal).date().isoformat(), "peruntukan": peruntukan,
-                         "kategori": kategori, "nominal": int(r.nominal)})
+            lama = tersimpan.get(str(getattr(r, "id", "") or ""), {})
+            rows.append({"id": lama.get("id") or bukti.id_baru(),
+                         "tanggal": pd.Timestamp(r.tanggal).date().isoformat(), "peruntukan": peruntukan,
+                         "kategori": kategori, "nominal": int(r.nominal),
+                         "bukti_jenis": lama.get("bukti_jenis", ""), "bukti_privat": bool(lama.get("bukti_privat", False)),
+                         "alasan": lama.get("alasan", "")})
     if salah:
         return salah
     total = sum(r["nominal"] for r in rows)
     if batas is not None and total > batas and total > total_lama:
         return [pesan_melebihi(total, batas)]
     _tulis_json(PENGELUARAN_FILE, rows)
+    for id_ in set(tersimpan) - {r["id"] for r in rows}:      # baris dihapus: fotonya ikut dihapus
+        bukti.hapus_foto(id_)
     return []
+
+
+def _baca_json_pengeluaran() -> list[dict]:
+    try:
+        rows = json.loads(PENGELUARAN_FILE.read_text(encoding="utf-8"))
+        return rows if isinstance(rows, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def simpan_bukti(id_: str, jenis: str, foto: bytes | None, privat: bool, alasan: str) -> str | None:
+    """Simpan bukti satu pengeluaran. jenis = salah satu bukti.JENIS_BUKTI atau bukti.TIDAK_ADA.
+    Mengembalikan pesan kesalahan, atau None kalau berhasil."""
+    rows = _baca_json_pengeluaran()
+    row = next((r for r in rows if r.get("id") == id_), None)
+    if row is None:
+        return "Pengeluaran ini tidak ditemukan. Simpan dulu perubahan di tabel, lalu coba lagi."
+    if jenis == bukti.TIDAK_ADA:
+        alasan = " ".join(alasan.split())[:120]
+        if not alasan:
+            return "Tulis alasan kenapa tidak ada bukti. Alasan ini bisa dilihat jemaah."
+        bukti.hapus_foto(id_)
+        row.update(bukti_jenis="", bukti_privat=False, alasan=alasan)
+    else:
+        if foto is None and not bukti.ada_foto(id_):
+            return "Pilih foto buktinya dulu."
+        if foto is not None:
+            try:
+                bukti.simpan_foto(id_, foto)
+            except ValueError as e:
+                return str(e)
+        row.update(bukti_jenis=jenis, bukti_privat=bool(privat), alasan="")
+    _tulis_json(PENGELUARAN_FILE, rows)
+    return None
+
+
+def hapus_bukti(id_: str) -> None:
+    rows = _baca_json_pengeluaran()
+    for r in rows:
+        if r.get("id") == id_:
+            r.update(bukti_jenis="", bukti_privat=False, alasan="")
+    bukti.hapus_foto(id_)
+    _tulis_json(PENGELUARAN_FILE, rows)
 
 
 def pesan_melebihi(total: int, batas: int) -> str:
@@ -508,19 +390,60 @@ def snapshot_live(server: str, bagian: str = "semua") -> dict:
         "isi_koin": (d.get("isi_koin") or {}).get("persen"),
         "money": money, "foto": foto,
         "mpu": mpu, "donasi": donasi, "log": log,
+        "pengosongan": baca_pengosongan(server) if bagian in ("beranda", "semua") else [],
         "model_aktif": d.get("mpu_enabled", True),
     }
 
-def infak_terkumpul() -> int:
-    """Total infak dari server.py; kalau server mati, dari hasil/total.json yang ditulis server."""
+def baca_pengosongan(server: str | None = None) -> list[dict]:
+    """Riwayat pengosongan kotak dari server.py; kalau server mati, dari hasil/pengosongan.json."""
     try:
-        return int(_get(server_url(), "/admin/state").get("terkumpul", 0))
-    except (requests.RequestException, ValueError, TypeError):
+        rows = _get(server or server_url(), "/pengosongan")
+        if isinstance(rows, list):
+            return rows
+    except (requests.RequestException, ValueError):
         pass
     try:
-        return int(json.loads((OUT_DIR / "total.json").read_text(encoding="utf-8")).get("terkumpul", 0))
-    except (OSError, ValueError, TypeError):
-        return 0
+        rows = json.loads(PENGOSONGAN_FILE.read_text(encoding="utf-8"))
+        return rows if isinstance(rows, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def sudah_dikeluarkan(pengosongan: list[dict]) -> int:
+    """Jumlah uang yang sudah dikeluarkan dari kotak. Kalau pengurus mengisi hasil hitung tangan, angka itu
+    yang dipakai (uang sebenarnya); kalau tidak, isi yang tercatat sistem."""
+    return sum(int(p["dihitung"] if p.get("dihitung") is not None else p.get("tercatat") or 0) for p in pengosongan)
+
+
+def infak_terkumpul() -> int:
+    """TOTAL infak sejak awal = uang yang sudah dikeluarkan dari kotak + isi kotak sekarang.
+    Isi kotak dari server.py; kalau server mati, dari hasil/total.json yang ditulis server."""
+    isi = None
+    try:
+        isi = int(_get(server_url(), "/admin/state").get("terkumpul", 0))
+    except (requests.RequestException, ValueError, TypeError):
+        try:
+            isi = int(json.loads((OUT_DIR / "total.json").read_text(encoding="utf-8")).get("terkumpul", 0))
+        except (OSError, ValueError, TypeError):
+            isi = 0
+    return isi + sudah_dikeluarkan(baca_pengosongan())
+
+
+def kosongkan_kotak(petugas: str, dihitung: int | None, catatan: str) -> str | None:
+    """Kirim "isi kotak sudah dikeluarkan" ke server.py. Mengembalikan pesan kesalahan, atau None kalau berhasil."""
+    params = {"petugas": petugas, "catatan": catatan}
+    if dihitung is not None:
+        params["dihitung"] = int(dihitung)
+    try:
+        r = requests.post(f"{server_url()}/admin/kosongkan", params=params, timeout=4)
+    except requests.RequestException:
+        return "server.py tidak terhubung. Nyalakan server dulu, lalu coba lagi."
+    if not r.ok:
+        try:
+            return f"Gagal: {r.json().get('error')}"
+        except ValueError:
+            return f"Gagal (kode {r.status_code})."
+    return None
 
 
 def ambil_ragu() -> list[dict]:
@@ -590,7 +513,7 @@ def aksi(nama: str, **kw) -> bool:
 
 
 def tick() -> int:
-    return int(st.session_state.get("refresh", 1))
+    return int(st.session_state.get("refresh", 2))   # 2 detik: alarm baru menyala setelah 2 detik gerakan
 
 
 # ---------------------------------------------------------------- bagian halaman
@@ -599,18 +522,19 @@ def kemiringan(r) -> float:
     return 0.0 if not n else math.degrees(math.acos(max(-1.0, min(1.0, r["mean_z"] / n))))
 
 
+def _gaya_grafik(chart):
+    return (chart.properties(height=280, background="transparent").configure_view(strokeWidth=0)
+            .configure_axis(grid=False, labelColor=TEKS_PUDAR, titleColor=TEKS_PUDAR, domainColor="#C5D6CC",
+                            labelFont="DM Sans", titleFont="DM Sans", labelFontSize=12, titleFontWeight="normal"))
+
+
 def _grafik_batang(df: pd.DataFrame, x: str, judul_x: str):
-    urut = list(df[x])
-    return alt.Chart(df).mark_bar(color=HIJAU, cornerRadiusTopLeft=4, cornerRadiusTopRight=4).encode(
-        x=alt.X(f"{x}:N", sort=urut, title=None, axis=alt.Axis(labelAngle=0)),
-        y=alt.Y("nominal:Q", title=None, axis=alt.Axis(format="~s")),
-        tooltip=[alt.Tooltip(f"{x}:N", title=judul_x), alt.Tooltip("nominal:Q", title="Rupiah", format=",")],
-    ).properties(height=270, background="transparent").configure_view(strokeWidth=0).configure_axis(
-        grid=False, labelColor=TEKS_PUDAR, domainColor="#C5D6CC", labelFont="Readex Pro")
+    return gaya.grafik_batang_rupiah(df, x, judul_x)
 
 
 def umpan_aktivitas(snap: dict, batas: int = 8) -> list[dict]:
-    """Satu umpan: infak masuk, kejadian mencurigakan, aksi pengurus. Terbaru di atas."""
+    """Satu umpan: infak masuk, kejadian mencurigakan, aksi pengurus. Terbaru di atas.
+    gaya: "" biasa, "bahaya" (merah), "emas" (perlu dicek)."""
     item = []
     don = snap["donasi"]
     # foto ragu yang sudah dicek pengurus tidak lagi ditampilkan sebagai "belum terbaca"
@@ -618,123 +542,240 @@ def umpan_aktivitas(snap: dict, batas: int = 8) -> list[dict]:
     for r in (don.tail(30).itertuples() if not don.empty else []):
         if r.status == "ragu" and pd.Timestamp(r.waktu).to_pydatetime().replace(microsecond=0) in dicek:
             continue
-        if r.status == "ok":
-            item.append({"waktu": r.waktu, "warna": HIJAU, "teks": f"Infak masuk {format_rp(r.nominal)}", "sub": ""})
-        elif r.status == "koin":
-            item.append({"waktu": r.waktu, "warna": HIJAU, "teks": f"Infak masuk {format_rp(r.nominal)}", "sub": "koin"})
-        elif r.status == "manual":
-            item.append({"waktu": r.waktu, "warna": HIJAU, "teks": f"Infak masuk {format_rp(r.nominal)}",
-                         "sub": "nominal dicek manual"})
+        sub = {"ok": "uang kertas", "koin": "koin", "manual": "nominal dicek manual"}.get(r.status)
+        if sub:
+            item.append({"waktu": r.waktu, "gaya": "", "teks": f"Infak {format_rp(r.nominal)} masuk", "sub": sub})
         elif r.status == "ragu":
-            item.append({"waktu": r.waktu, "warna": KUNING, "teks": "Infak masuk, nominal belum terbaca",
-                         "sub": "cek fotonya di panel atas"})
+            item.append({"waktu": r.waktu, "gaya": "emas", "teks": "Infak masuk, nominal belum terbaca",
+                         "sub": "perlu dicek pengurus"})
     for k in daftar_kejadian(snap["mpu"], snap.get("log", [])).itertuples():
         if k.kejadian == "Aksi pengurus":
-            item.append({"waktu": k.waktu, "warna": TEKS_PUDAR, "teks": k.keterangan, "sub": ""})
+            item.append({"waktu": k.waktu, "gaya": "", "teks": k.keterangan, "sub": "aksi pengurus"})
         else:
-            label = k.kejadian.replace("Kotak ", "")
-            item.append({"waktu": k.waktu, "warna": CLASS_COLORS.get(label.capitalize(), MERAH),
-                         "teks": k.kejadian, "sub": k.keterangan})
+            item.append({"waktu": k.waktu, "gaya": "bahaya", "teks": k.kejadian, "sub": k.keterangan})
     item.sort(key=lambda x: pd.Timestamp(x["waktu"]), reverse=True)
     return item[:batas]
 
 
-def hero_uang(snap: dict, ragu: int = 0):
-    """Sorotan utama: sisa saldo infak (total infak dikurangi pengeluaran), di atas ilustrasi masjid.
-    Baris kecil: total infak terkumpul, yang sudah dialokasikan, dan infak hari ini. ragu = foto belum dicek."""
+def _umur_data(mpu: pd.DataFrame) -> float | None:
+    return None if mpu.empty else (datetime.now() - mpu["waktu"].iloc[-1].to_pydatetime()).total_seconds()
+
+
+def kepala(snap: dict):
+    if not snap["terhubung"]:
+        live = '<b class="putus">Server tidak terhubung</b>'
+    else:
+        umur = _umur_data(snap["mpu"])
+        if umur is None or umur > STALE_S:
+            live = "Server tersambung, <b class=\"putus\">kotak belum mengirim data</b>"
+        else:
+            live = f'Kotak <b>tersambung</b>, data {"baru saja" if umur < 2 else f"{umur:.0f} detik lalu"}'
+    st.markdown(f'<div class="kepala"><div class="logo"><img src="{G["ikon"]}" alt="">{html.escape(NAMA_KOTAK)}</div>'
+                f'<div class="live">{live}</div></div>', unsafe_allow_html=True)
+
+
+def hero_uang(snap: dict):
+    """Sorotan utama: saldo kas infak (total infak dikurangi pengeluaran). Di bawahnya: total infak sejak awal,
+    yang sudah dialokasikan, dan infak hari ini."""
     don = snap["donasi"]
     ok = don[don["status"].isin(DIHITUNG)] if not don.empty else don
     hari_ini = ok[ok["waktu"].dt.date == date.today()] if not ok.empty else ok
     reset = ke_waktu(snap["admin"].get("reset_terakhir"))
-    sejak = f" sejak {reset.day} {BULAN[reset.month - 1]} {reset.year}" if reset else ""
-    jumlah = int(hari_ini["nominal"].sum()) if not hari_ini.empty else 0
-    cek = (f' <span class="cek">{ragu} infak belum terbaca, cek fotonya di bawah.</span>' if ragu else "")
-    terkumpul = int(snap["terkumpul"])
+    sejak = f" sejak {reset.day} {BULAN[reset.month - 1][:3]} {reset.year}" if reset else ""
+    total = int(snap["terkumpul"]) + sudah_dikeluarkan(snap.get("pengosongan", []))
     keluar = int(baca_pengeluaran()["nominal"].sum())
-    saldo = terkumpul - keluar
-    angka = ("-" if saldo < 0 else "") + format_rp(abs(saldo)).replace("Rp", "")
-    alokasi = (f', sudah dialokasikan <b>{format_rp(keluar)}</b>.' if keluar
-               else ', belum ada yang dialokasikan.')
+    saldo = total - keluar
+    angka = ("−" if saldo < 0 else "") + format_rp(abs(saldo)).replace("Rp", "")
+    kali = len(hari_ini)
     st.markdown(
-        f'<div class="hero" style="background:{latar_banner()}">'
-        f'<div><div class="nama">{html.escape(NAMA_KOTAK)}</div><div class="tgl">{tanggal_id(date.today())}</div></div>'
-        f'<div><div class="label">Sisa saldo infak</div>'
-        f'<div class="total{" minus" if saldo < 0 else ""}"><small>Rp</small>{angka}</div>'
-        f'<div class="ket">Total infak terkumpul{sejak} <b>{format_rp(terkumpul)}</b>{alokasi}<br>'
-        f'Hari ini <b>{format_rp(jumlah)}</b> dari {len(hari_ini)} kali infak.{cek}</div></div></div>',
+        f'<div class="hero"><p class="ey">Saldo kas infak saat ini</p>'
+        f'<div class="saldo num{" minus" if saldo < 0 else ""}{gaya.kelas_panjang(angka)}"><small>Rp</small>{angka}</div>'
+        f'<div class="ledger"><div>Total infak{sejak}<b class="num">{format_rp(total)}</b></div>'
+        f'<div>Sudah dialokasikan<b class="num">{format_rp(keluar)}</b></div>'
+        f'<div>Infak hari ini<b class="num">{format_rp(hari_ini["nominal"].sum() if kali else 0)}</b>'
+        f'<span>{f"dari {kali} kali memasukkan uang" if kali else "belum ada yang masuk"}</span></div></div></div>',
         unsafe_allow_html=True)
 
 
-def kartu_status(snap: dict):
+def hero_putus(snap: dict):
+    st.markdown(f'<div class="hero putus"><p class="ey">Server tidak terhubung</p>'
+                f'<p style="margin-top:.5rem">Jalankan server.py, lalu halaman ini tersambung sendiri. Alamat server bisa '
+                f'diubah di "Pengaturan dashboard" di bagian Detail teknis. '
+                f'({html.escape(str(snap.get("error", ""))[:90])})</p></div>', unsafe_allow_html=True)
+
+
+def panel_status(snap: dict):
     admin, mpu = snap["admin"], snap["mpu"]
-    umur = (datetime.now() - mpu["waktu"].iloc[-1].to_pydatetime()).total_seconds() if not mpu.empty else None
-    if mpu.empty or umur > STALE_S:
-        warna, judul = "#9AABA2", "Menunggu data sensor"
-        s = ("Server belum menerima data dari kotak. Cek WiFi dan alamat server di secrets.h."
-             if umur is None else f"Data terakhir {umur:.0f} detik lalu. Cek WiFi kotak.")
+    umur = _umur_data(mpu)
+    deg, conf, alarm = 0.0, None, "Normal"
+    if umur is None or umur > STALE_S:
+        kelas, judul, warna = "tunggu", "Menunggu data sensor", "#8A9B92"
+        kal = ("Server belum menerima data dari kotak. Cek WiFi kotak dan alamat server di secrets.h."
+               if umur is None else f"Data terakhir {umur:.0f} detik lalu. Cek WiFi kotak.")
     else:
         alarm = hitung_alarm(mpu, admin.get("stop_terakhir"))
         last = mpu.iloc[-1]
+        deg, conf = kemiringan(last), float(last["confidence"])
         if alarm != "Normal":
-            warna, judul = MERAH, f"Kotak {alarm.lower()}"
-            s = ("Alarm sedang off, buzzer tidak berbunyi." if admin.get("buzzer_mati")
-                 else f"Buzzer berbunyi ({BUZZER_PATTERN[alarm]}).") + f" Keyakinan model {last['confidence']:.0%}."
+            kelas, judul, warna = "bahaya", f"Kotak {alarm.lower()}!", MERAH
+            kal = ("Alarm sedang dimatikan, buzzer tidak berbunyi. Periksa kotak sekarang." if admin.get("buzzer_mati")
+                   else f"Buzzer berbunyi ({BUZZER_PATTERN[alarm]}). Periksa kotak sekarang, lalu hentikan alarm di bawah.")
         else:
-            warna, judul = HIJAU, "Aman"
-            s = f"Model membaca {last['label']}, keyakinan {last['confidence']:.0%}."
-    bacaan = ""
-    if not mpu.empty:
-        r = mpu.iloc[-1]
-        getar = max(r["std_x"], r["std_y"], r["std_z"]) if "std_x" in r else float("nan")
-        bacaan = (f'<div class="bacaan"><div><div class="n">{kemiringan(r):.0f}°</div><div class="l">kemiringan</div></div>'
-                  f'<div><div class="n">{getar:.3f} g</div><div class="l">getaran</div></div>'
-                  f'<div><div class="n">{r["gyro_max"]:.0f}°/s</div><div class="l">putaran</div></div>'
-                  f'<div><div class="n">{"baru saja" if umur < 2 else f"{umur:.0f} dtk"}</div>'
-                  f'<div class="l">data terakhir</div></div></div>')
-    st.markdown(f'<div class="kartu"><div class="k">Status kotak</div>'
-                f'<div class="v" style="color:{warna}"><span class="titik" style="background:{warna}"></span>{judul}</div>'
-                f'<div class="s">{s}</div>{bacaan}</div>', unsafe_allow_html=True)
+            kelas, judul, warna = "aman", "Kotak aman", HIJAU
+            kal = (f"Model membaca gerakan {last['label'].lower()}. Alarm berbunyi kalau kotak diguncang, diangkat, "
+                   f"atau terguling selama {CONFIRM_COUNT} detik berturut-turut.")
+    bar = ""
+    if conf is not None:
+        bar = (f'<div class="conf"><span>Keyakinan model</span><span class="t"><i style="width:{conf * 100:.0f}%;'
+               f'background:{warna}"></i></span><b class="num">{conf:.0%}</b></div>')
+    # penanda tak terlihat: dibaca SKRIP_BUNYI_ALARM supaya HP pengurus ikut berbunyi selama buzzer kotak berbunyi
+    penanda = (f'<span class="penanda-alarm" data-alarm="{alarm if kelas == "bahaya" else "Normal"}" '
+               f'data-bisu="{1 if admin.get("buzzer_mati") else 0}"></span>')
+    st.markdown(f'<div class="status {kelas}"><div>{kotak_miring(deg, ZAMRUD if kelas != "bahaya" else MERAH)}</div>'
+                f'<div><div class="big">{judul}</div><div class="kal">{kal}</div>{bar}</div></div>{penanda}',
+                unsafe_allow_html=True)
 
 
-def _tabung_isi(nama: str, isi: int | None) -> str:
-    if isi is None:
-        tabung, v, ket = "", "–", "belum diukur sensor jarak"
+def panel_sensor(snap: dict):
+    mpu = snap["mpu"]
+    if mpu.empty:
+        isi = '<p class="sub" style="margin-top:.8rem">Belum ada data dari sensor gerak.</p>'
     else:
-        warna = MERAH if isi >= 90 else (EMAS if isi >= 70 else HIJAU)
-        tabung = f'<div style="height:{isi}%;background:{warna}"></div>'
-        v = f"{isi}%"
-        ket = "penuh, segera kosongkan" if isi >= 90 else ("hampir penuh" if isi >= 70 else "masih lega")
-    return (f'<div class="isi" style="flex:1 1 150px"><div class="tabung">{tabung}</div><div>'
-            f'<div class="k">{nama}</div><div class="v" style="color:{HIJAU_TUA}">{v}</div>'
-            f'<div class="s">{ket}</div></div></div>')
+        r, umur = mpu.iloc[-1], _umur_data(mpu)
+        getar = f"{max(r['std_x'], r['std_y'], r['std_z']):.3f}".replace(".", ",")
+        baru = "baru saja" if umur < 2 else (f"{umur:.0f} dtk" if umur < 120 else f"{umur / 60:.0f} mnt")
+        isi = (f'<div class="sens num"><div><b>{kemiringan(r):.0f}°</b><span>kemiringan</span></div>'
+               f'<div><b>{getar} g</b><span>getaran</span></div>'
+               f'<div><b>{r["gyro_max"]:.0f}°/s</b><span>putaran</span></div>'
+               f'<div><b>{baru}</b><span>sejak data terakhir</span></div></div>')
+    st.markdown(f'<div class="pj">Bacaan sensor</div><p class="sub">Diperbarui setiap detik</p>{isi}', unsafe_allow_html=True)
 
 
-def kartu_isi(snap: dict):
-    st.markdown('<div class="kartu"><div style="display:flex;flex-wrap:wrap;gap:1rem">'
-                f'{_tabung_isi("Isi uang kertas", snap.get("isi_brankas"))}{_tabung_isi("Isi koin", snap.get("isi_koin"))}'
-                '</div></div>', unsafe_allow_html=True)
+def _isi(nama: str, pct: int | None) -> str:
+    if pct is None:
+        warna, p, s = "#C9D6CE", "–", "belum terukur"
+    else:
+        warna = MERAH if pct >= 90 else ("#C8901F" if pct >= 70 else HIJAU)
+        p = f"{pct}%"
+        s = "penuh, segera kosongkan" if pct >= 90 else ("hampir penuh" if pct >= 70 else "masih lega")
+    return (f'<div class="isi">{kotak_isi(pct, warna)}<div><div class="p num">{p}</div>'
+            f'<div class="s" style="color:{warna if pct is not None else TEKS_PUDAR}">{s}</div><div class="sub">{nama}</div></div></div>')
 
 
-def ringkasan_kategori(df: pd.DataFrame, per_kategori: int = 3) -> str:
-    """Per kategori: total, batang perbandingan, lalu peruntukan terbaru beserta nominalnya."""
-    df = df[df["nominal"] > 0]
-    if df.empty:
+def panel_isi(snap: dict):
+    terakhir = (snap.get("pengosongan") or [])[-1:]
+    kapan = ""
+    if terakhir:
+        w = ke_waktu(terakhir[0].get("waktu"))
+        kapan = f" sejak dikosongkan {w.day} {BULAN[w.month - 1][:3]}, {w:%H.%M}" if w else ""
+    st.markdown(f'<div class="pj">Isi kotak</div><p class="sub">Diukur sensor jarak di dalam kotak</p>'
+                f'<div class="isi-baris">{_isi("uang kertas", snap.get("isi_brankas"))}{_isi("koin", snap.get("isi_koin"))}</div>'
+                f'<div class="tercatat">Uang di dalam kotak{kapan}: <b class="num">{format_rp(snap["terkumpul"])}</b></div>',
+                unsafe_allow_html=True)
+
+
+@st.dialog("Kosongkan kotak amal", width="medium")
+def dialog_kosongkan():
+    """Pengurus mengeluarkan seluruh isi kotak. Perlu dua konfirmasi: centang dan ketik kode acak."""
+    kode = st.session_state.setdefault("kode_kosong", f"KOSONGKAN {secrets.randbelow(9000) + 1000}")
+    snap = ambil(bagian="status")
+    if not snap["terhubung"]:
+        st.error("server.py tidak terhubung, jadi kotak belum bisa dikosongkan. Nyalakan server dulu.")
+        return
+    isi = int(snap["terkumpul"])
+    st.markdown(f'<div class="peringatan"><p>Pakai ini setelah uang di dalam kotak dikeluarkan. Yang berubah hanya '
+                f'angka <b>Uang di dalam kotak</b>: dari <b>{format_rp(isi)}</b> kembali ke <b>Rp0</b>, supaya dashboard '
+                f'menghitung isi kotak dari awal lagi.</p><p>Semua data lain tetap tersimpan: catatan setiap infak, total '
+                f'infak, saldo kas, grafik, foto, dan buku kas. Angka {format_rp(isi)} ini juga dicatat di riwayat '
+                f'pengosongan dan laporan Excel.</p></div>', unsafe_allow_html=True)
+    petugas = st.text_input("Nama petugas yang mengosongkan", max_chars=40, placeholder="mis. Pak Ahmad")
+    dihitung = st.number_input("Hasil hitung tangan (Rp), boleh dikosongkan", min_value=0, max_value=1_000_000_000,
+                               value=None, step=1000, placeholder=f"mis. {isi:,}".replace(",", "."),
+                               help="Kalau diisi, angka ini yang dipakai sebagai infak sebenarnya. Selisihnya tercatat.")
+    if dihitung is not None and dihitung != isi:
+        st.caption(f"Selisih dengan catatan sistem: {'+' if dihitung > isi else '−'}{format_rp(abs(dihitung - isi))}.")
+    catatan = st.text_input("Catatan (opsional)", max_chars=120, placeholder="mis. disetor ke bendahara")
+    sudah = st.checkbox("Seluruh isi kotak sudah saya keluarkan")
+    st.markdown(f'Untuk melanjutkan, ketik <span class="kode">{kode}</span> di bawah.', unsafe_allow_html=True)
+    ketik = st.text_input("Ketik kode", placeholder=kode, label_visibility="collapsed")
+    cocok = " ".join(ketik.upper().split()) == kode
+    if ketik and not cocok:
+        st.caption("Kode belum sama. Perhatikan angkanya.")
+    siap = bool(petugas.strip()) and sudah and cocok
+    a, b = st.columns(2)
+    if a.button("Batal", width="stretch"):
+        st.session_state.pop("kode_kosong", None)
+        st.rerun()
+    with b.container(key="konfirmasi_kosong"):
+        if st.button("Kosongkan sekarang", disabled=not siap, width="stretch",
+                     help=None if siap else "Isi nama petugas, centang, dan ketik kode dulu."):
+            salah = kosongkan_kotak(petugas.strip(), dihitung, catatan.strip())
+            if salah:
+                st.error(salah)
+            else:
+                st.session_state.pop("kode_kosong", None)
+                st.session_state["toast"] = (f"Kotak dikosongkan oleh {' '.join(petugas.split())}. "
+                                             f"{format_rp(dihitung if dihitung is not None else isi)} tercatat di riwayat.")
+                st.rerun()
+
+
+def _foto_ragu(r: dict) -> str:
+    lokal = RAGU_DIR / f"{r['nama']}.jpg"
+    return str(lokal) if lokal.is_file() else f"{server_url()}/ragu/foto?nama={r['nama']}"
+
+
+def _waktu_pendek(w: datetime | None) -> str:
+    if not w:
         return ""
-    per = df.groupby("kategori")["nominal"].sum().sort_values(ascending=False)
-    puncak = per.max()
-    blok = []
-    for k, v in per.items():
-        isi = df[df["kategori"] == k]               # sudah terurut dari tanggal terbaru
-        rinci = "".join(f'<div class="rinci"><span>{html.escape(r.peruntukan)}</span>'
-                        f'<span>{format_rp(r.nominal)}</span></div>'
-                        for r in isi.head(per_kategori).itertuples())
-        sisa = len(isi) - per_kategori
-        if sisa > 0:
-            rinci += f'<div class="rinci lain">dan {sisa} pengeluaran lain</div>'
-        blok.append(f'<li><div class="nm"><span>{html.escape(k or "Tanpa kategori")}</span>'
-                    f'<span>{format_rp(v)}</span></div>'
-                    f'<div class="bar"><div style="width:{v / puncak * 100:.0f}%"></div></div>{rinci}</li>')
-    return f'<ul class="kategori">{"".join(blok)}</ul>'
+    selisih = (date.today() - w.date()).days
+    hari = "Hari ini" if selisih == 0 else ("Kemarin" if selisih == 1 else f"{w.day} {BULAN[w.month - 1][:3]}")
+    return f"{hari}, {w:%H.%M}"
+
+
+@st.fragment(run_every=10)
+def kotak_ragu():
+    """Kotak tersendiri untuk infak yang nominalnya belum yakin terbaca kamera. Hanya muncul kalau ada."""
+    belum = [r for r in ambil_ragu() if not r.get("dicek")]
+    if not belum:
+        st.session_state["buka_ragu"] = False
+        return
+    buka = st.session_state.get("buka_ragu", False)
+    with st.container(key="kotak_ragu"):
+        with st.container(key="ragu_kepala"):
+            kiri, kanan = st.columns([3, 1.1], vertical_alignment="center")
+        kiri.markdown(f'<h3><em>{len(belum)} infak</em> belum terbaca nominalnya</h3>'
+                      f'<p style="margin:.35rem 0 0;max-width:62ch">Kamera belum yakin membaca uangnya, jadi infak ini belum '
+                      f'masuk ke saldo. Lihat fotonya, lalu isi nominal yang benar. Isi 0 kalau ternyata bukan uang.</p>',
+                      unsafe_allow_html=True)
+        kanan.button("Tutup" if buka else "Periksa dan isi nominal", type="secondary" if buka else "primary",
+                     width="stretch", on_click=lambda: st.session_state.update(buka_ragu=not buka))
+        tampil = belum[:6]
+        with st.container(key="ragu_foto" if not buka else "ragu_kartu"):
+            kolom = st.columns(3 if buka else 6, gap="medium")   # thumbnail kecil; di HP jadi 2 per baris
+        for i, r in enumerate(tampil):
+            with kolom[i % len(kolom)]:
+                w = ke_waktu(r.get("waktu"))
+                if not buka:
+                    st.image(_foto_ragu(r), width="stretch")
+                    st.caption(_waktu_pendek(w))
+                    continue
+                with st.container(key=f"kartu_ragu_{r['nama']}"):
+                    st.image(_foto_ragu(r), width="stretch")
+                    tebak = ", ".join(f"{it['kelas']} {it['confidence']:.0%}" for it in r.get("items", [])) or "tidak ada"
+                    st.caption(f"{_waktu_pendek(w)}. Tebakan model: {tebak}")
+                    with st.form(f"cek_{r['nama']}", border=False):
+                        nominal = st.number_input("Nominal hasil cek (Rp)", min_value=0, max_value=100_000_000, step=1000,
+                                                  value=int(r.get("tebakan") or 0), key=f"nom_{r['nama']}")
+                        if st.form_submit_button("Simpan", type="primary", width="stretch"):
+                            salah = cek_ragu(r["nama"], nominal)
+                            if salah:
+                                st.error(salah)
+                            else:
+                                st.session_state["toast"] = (f"Tersimpan. {format_rp(nominal)} masuk ke total infak."
+                                                             if nominal else "Tersimpan sebagai bukan uang.")
+                                st.rerun()
+        if len(belum) > len(tampil):
+            st.caption(f"Masih ada {len(belum) - len(tampil)} foto lain. Foto berikutnya muncul setelah yang ini dicek.")
 
 
 def _baris(df: pd.DataFrame) -> list[tuple]:
@@ -771,230 +812,670 @@ def kelola_kategori(ada_perubahan: bool, dipakai: set[str]):
                 st.rerun(scope="fragment")
 
 
+def kelola_bukti(df: pd.DataFrame, ada_perubahan: bool):
+    """Unggah, ganti, atau hapus bukti satu pengeluaran; atau tulis alasan kalau memang tidak ada bukti."""
+    if df.empty:
+        st.caption("Belum ada pengeluaran.")
+        return
+    if ada_perubahan:
+        st.caption("Simpan dulu perubahan di tabel, baru tambah bukti.")
+        return
+    rows = df.to_dict("records")
+    rows.sort(key=lambda r: bukti.status(r) != "belum")          # yang belum punya bukti di atas
+    label = {r["id"]: f"{r['tanggal']:%d/%m} {r['peruntukan']} ({format_rp(r['nominal'])}), {bukti.teks(r).lower()}"
+             if pd.notna(r["tanggal"]) else r["peruntukan"] for r in rows}
+    pilih = st.selectbox("Pilih pengeluaran", [r["id"] for r in rows], format_func=lambda i: label.get(i, i), key="bukti_pilih")
+    r = next(x for x in rows if x["id"] == pilih)
+    versi = st.session_state.get("versi_bukti", 0)
+    kiri, kanan = st.columns([1, 1.5], gap="medium")
+    with kiri:
+        if bukti.ada_foto(r["id"]):
+            st.image(str(bukti.file_foto(r["id"], kecil=True)), width="stretch")
+        st.caption(f"Sekarang: {bukti.teks(r)}")
+    with kanan:
+        pilihan = bukti.JENIS_BUKTI + [bukti.TIDAK_ADA]
+        awal = pilihan.index(r["bukti_jenis"]) if r["bukti_jenis"] in pilihan else (len(pilihan) - 1 if r["alasan"] else 0)
+        jenis = st.radio("Jenis bukti", pilihan, index=awal, key=f"bj_{r['id']}_{versi}")
+        foto, privat, alasan = None, False, ""
+        if jenis == bukti.TIDAK_ADA:
+            alasan = st.text_input("Alasan tidak ada bukti (dilihat jemaah)", value=r["alasan"], max_chars=120,
+                                   placeholder="mis. ongkos parkir, tidak ada nota", key=f"ba_{r['id']}_{versi}")
+        else:
+            berkas = st.file_uploader("Foto bukti" + (" (kosongkan kalau tidak diganti)" if bukti.ada_foto(r["id"]) else ""),
+                                      type=["jpg", "jpeg", "png", "webp"], key=f"bf_{r['id']}_{versi}",
+                                      help="Di HP, tombol ini bisa langsung membuka kamera.")
+            foto = berkas.getvalue() if berkas else None
+            st.caption("Foto serah terima cukup tangan dan amplop atau barangnya, tanpa wajah.")
+            privat = st.checkbox("Hanya untuk pengurus", value=bool(r["bukti_privat"]), key=f"bp_{r['id']}_{versi}",
+                                 help="Centang kalau foto memuat data pribadi, mis. kwitansi berisi nama atau nomor HP "
+                                      "penerima. Jemaah hanya melihat tulisan \"disimpan pengurus\".")
+        a, b = st.columns(2)
+        if a.button("Simpan bukti", type="primary", width="stretch", key=f"bs_{r['id']}"):
+            salah = simpan_bukti(r["id"], jenis, foto, privat, alasan)
+            if salah:
+                st.error(salah)
+            else:
+                st.session_state["versi_bukti"] = versi + 1
+                st.session_state["versi_pengeluaran"] = st.session_state.get("versi_pengeluaran", 0) + 1
+                st.toast("Bukti tersimpan. Jemaah sudah bisa melihatnya." if jenis != bukti.TIDAK_ADA and not privat
+                         else "Tersimpan.")
+                st.rerun(scope="fragment")
+        if bukti.status(r) != "belum" and b.button("Hapus bukti", width="stretch", key=f"bh_{r['id']}"):
+            hapus_bukti(r["id"])
+            st.session_state["versi_bukti"] = versi + 1
+            st.session_state["versi_pengeluaran"] = st.session_state.get("versi_pengeluaran", 0) + 1
+            st.rerun(scope="fragment")
+
+
+def alokasi_html(df: pd.DataFrame, total: int) -> str:
+    """Ke mana infak digunakan: batang bertumpuk per kategori + sisa yang belum dialokasikan."""
+    df = df[df["nominal"] > 0]
+    keluar = int(df["nominal"].sum()) if not df.empty else 0
+    per = df.groupby("kategori")["nominal"].sum().sort_values(ascending=False) if not df.empty else pd.Series(dtype=int)
+    seg = [(k or "Tanpa kategori", int(v), WARNA_KATEGORI[i % len(WARNA_KATEGORI)],
+            df[df["kategori"] == k]["peruntukan"].iloc[0] if (df["kategori"] == k).any() else "")
+           for i, (k, v) in enumerate(per.items())]
+    sisa = max(total - keluar, 0)
+    if sisa:
+        seg.append(("Belum dialokasikan", sisa, WARNA_BELUM, ""))
+    batang = "".join(f'<i style="flex:{v};background:{c}" title="{html.escape(k)}"></i>' for k, v, c, _ in seg)
+    legenda = "".join(
+        f'<li><span class="sq" style="background:{c}"></span><span>{html.escape(k)}</span><span class="num">{format_rp(v)}</span>'
+        f'{f"<span class=terbaru>terbaru: {html.escape(t)}</span>" if t else ""}</li>' for k, v, c, t in seg)
+    if not seg:
+        return ('<div class="alok"><div class="pj">Ke mana infak digunakan</div>'
+                '<p class="sub" style="margin-top:.6rem">Belum ada infak maupun pengeluaran.</p></div>')
+    return (f'<div class="alok"><div class="pj">Ke mana infak digunakan</div>'
+            f'<div class="big num">{format_rp(keluar)} <span>dari {format_rp(total)}</span></div>'
+            f'<div class="batang">{batang}</div><ul class="lg">{legenda}</ul></div>')
+
+
 @st.fragment
-def bagian_pengeluaran():
-    """Tabel pengeluaran yang bisa ditambah, diubah, dan dihapus, plus ringkasan per kategori.
-    Total pengeluaran tidak boleh melebihi infak terkumpul."""
+def bagian_keuangan():
+    """Buku kas pengeluaran (tambah, ubah, hapus) + ringkasan alokasi + unduh laporan Excel.
+    Total pengeluaran tidak boleh melebihi total infak."""
     tersimpan = baca_pengeluaran()
     terkumpul = infak_terkumpul()
     total_lama = int(tersimpan["nominal"].sum())
     versi = st.session_state.get("versi_pengeluaran", 0)
-    kiri, kanan = st.columns([1.75, 1], gap="large")
-    with kiri:
-        st.markdown("### Pengeluaran & alokasi dana")
+    with st.container(key="baris_keu"):
+        kiri, kanan = st.columns([1.6, 1], gap="large")
+    with kiri, st.container(key="buku"):
+        st.markdown('<div class="pj">Buku kas pengeluaran</div>', unsafe_allow_html=True)
+        belum = sum(bukti.status(r) == "belum" for r in tersimpan.to_dict("records"))
+        if belum:
+            st.markdown(f'<div class="ingat-bukti"><b>{belum} pengeluaran belum punya bukti.</b> Jemaah melihatnya sebagai '
+                        f'"bukti belum diunggah". Nyalakan "Kelola bukti pengeluaran" di bawah tabel untuk mengunggah '
+                        f'foto nota, kwitansi, barang, atau serah terima.</div>', unsafe_allow_html=True)
         if terkumpul <= 0 and tersimpan.empty:
-            st.info("Belum ada infak terkumpul, jadi pengeluaran belum bisa dicatat. "
-                    "Tabel bisa diisi setelah ada infak masuk.", icon=":material/info:")
+            st.caption("Belum ada infak terkumpul, jadi pengeluaran belum bisa dicatat. Tabel bisa diisi setelah ada infak masuk.")
         else:
-            st.caption("Klik sel untuk mengubah. Tambah baris di bawah tabel, atau centang baris lalu tekan ikon "
-                       "tempat sampah untuk menghapus. Perubahan baru tercatat setelah disimpan.")
+            st.caption("Klik sel untuk mengubah. Tambah baris di bawah tabel, atau centang baris lalu tekan ikon tempat "
+                       "sampah untuk menghapus. Perubahan baru tercatat setelah disimpan.")
         hasil = st.data_editor(
             tersimpan, key=f"editor_pengeluaran_{versi}", hide_index=True, width="stretch",
             num_rows="fixed" if terkumpul <= 0 and tersimpan.empty else "dynamic",
-            column_order=["tanggal", "peruntukan", "kategori", "nominal"],
+            column_order=["tanggal", "peruntukan", "kategori", "nominal", "bukti_status"],
+            disabled=["bukti_status", "bukti_teks"],
             column_config={
-                "tanggal": st.column_config.DateColumn("Tanggal", format="DD/MM/YYYY", default=date.today(),
-                                                       width=105),
-                "peruntukan": st.column_config.TextColumn("Peruntukan", max_chars=80, width="large"),
-                "kategori": st.column_config.SelectboxColumn("Kategori", options=daftar_kategori(tersimpan),
-                                                             width=200),
-                "nominal": st.column_config.NumberColumn("Nominal (Rp)", min_value=0, step=1000,
-                                                         format="localized", width=120),
+                "tanggal": st.column_config.DateColumn("Tanggal", format="DD/MM/YYYY", default=date.today(), width=100),
+                "peruntukan": st.column_config.TextColumn("Peruntukan", max_chars=80),
+                "kategori": st.column_config.SelectboxColumn("Kategori", options=daftar_kategori(tersimpan), width=165),
+                "nominal": st.column_config.NumberColumn("Rupiah", min_value=0, step=1000, format="localized", width=105),
+                "bukti_status": st.column_config.TextColumn("Bukti", width=135,
+                                                            help="Tambah atau ganti bukti lewat \"Kelola bukti pengeluaran\" di bawah tabel."),
             })
         berubah = _baris(hasil) != _baris(tersimpan)
         total = total_baru(hasil)
         melebihi = total > terkumpul and total > total_lama
         if melebihi:
             st.error(pesan_melebihi(total, terkumpul), icon=":material/block:")
-        a, b, c = st.columns([1, 1.45, 0.85], vertical_alignment="center")
+        a, b, c = st.columns([1.15, 1, 1.15], vertical_alignment="center")
         if a.button("Simpan perubahan", type="primary", disabled=not berubah or melebihi, width="stretch"):
             salah = simpan_pengeluaran(hasil, terkumpul, total_lama)
             if salah:
                 st.error(" ".join(salah))
-                st.toast("Pengeluaran tidak tersimpan.", icon=":material/error:")
             else:
                 st.session_state["versi_pengeluaran"] = versi + 1
                 st.toast("Pengeluaran tersimpan.")
                 st.rerun(scope="fragment")
-        if melebihi:
-            b.caption("Tidak bisa disimpan: melebihi infak terkumpul.")
-        else:
-            b.caption("Ada perubahan yang belum disimpan." if berubah else "Semua perubahan sudah tersimpan.")
-        with c.popover("Kelola kategori", width="stretch"):
+        with b.popover("Kelola kategori", width="stretch"):
             kelola_kategori(berubah, set(tersimpan["kategori"]))
+        c.download_button("Unduh laporan Excel", data=laporan_excel_bytes(), width="stretch", on_click="ignore",
+                          file_name=f"Laporan kas infak {date.today():%Y-%m-%d}.xlsx", icon=":material/download:",
+                          mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                          help="Ringkasan, infak masuk, infak harian, pengeluaran, dan riwayat pengosongan kotak.")
+        if melebihi:
+            st.caption("Tidak bisa disimpan: melebihi total infak.")
+        elif berubah:
+            st.caption("Ada perubahan yang belum disimpan.")
+        # sakelar, bukan expander: panel tetap terbuka setelah menyimpan satu bukti
+        if st.toggle("Kelola bukti pengeluaran", key="buka_bukti",
+                     help="Unggah foto nota, kwitansi, barang, atau serah terima; atau tulis alasan kalau tidak ada bukti."):
+            with st.container(key="panel_bukti_isi"):
+                kelola_bukti(tersimpan, berubah)
     with kanan:
-        st.markdown("### Ringkasan")
-        hari_ini = date.today()
-        bulan_ini = [pd.notna(d) and d.year == hari_ini.year and d.month == hari_ini.month for d in tersimpan["tanggal"]]
-        bulan = tersimpan.loc[pd.Series(bulan_ini, index=tersimpan.index, dtype=bool)]
-        sisa = terkumpul - total_lama
-        st.markdown(f'<div class="kartu"><div class="k">Total dialokasikan</div>'
-                    f'<div class="v" style="color:{HIJAU_TUA}">{format_rp(total_lama)}</div>'
-                    f'<div class="s">{len(tersimpan)} catatan pengeluaran. Bulan {BULAN[hari_ini.month - 1]}: '
-                    f'{format_rp(bulan["nominal"].sum())}.<br>Masih bisa dialokasikan '
-                    f'<b>{format_rp(max(sisa, 0))}</b> dari infak {format_rp(terkumpul)}.</div>'
-                    f'{ringkasan_kategori(tersimpan)}</div>',
-                    unsafe_allow_html=True)
+        st.markdown(alokasi_html(tersimpan, terkumpul), unsafe_allow_html=True)
 
 
-def _foto_ragu(r: dict) -> str:
-    lokal = RAGU_DIR / f"{r['nama']}.jpg"
-    return str(lokal) if lokal.is_file() else f"{server_url()}/ragu/foto?nama={r['nama']}"
+def laporan_excel_bytes() -> bytes:
+    """Kumpulkan data terbaru lalu buat file Excel (lihat laporan_excel.py)."""
+    snap = ambil(bagian="beranda")
+    if snap["terhubung"]:
+        don, isi, pengosongan = snap["donasi"], int(snap["terkumpul"]), snap["pengosongan"]
+        sejak = ke_waktu(snap["admin"].get("reset_terakhir"))
+    else:
+        don = pd.DataFrame(_donasi_lokal(), columns=["waktu", "status", "nominal", "jumlah_uang", "deteksi"])
+        if not don.empty:
+            don["waktu"] = pd.to_datetime(don["waktu"])
+        isi, pengosongan, sejak = 0, baca_pengosongan(), None
+    infak = don[["waktu", "status", "nominal"]] if not don.empty else pd.DataFrame(columns=["waktu", "status", "nominal"])
+    return buat_laporan(infak, baca_pengeluaran(), pengosongan, nama=NAMA_KOTAK, sejak=sejak, isi_kotak=isi)
 
 
-@st.fragment(run_every=10)
-def bagian_ragu():
-    """Isi panel "Cek infak yang belum terbaca": foto yang nominalnya tidak yakin terbaca model.
-    Pengurus melihat fotonya lalu mengisi nominal asli."""
-    semua = ambil_ragu()
-    belum = [r for r in semua if not r.get("dicek")]
-    sudah = [r for r in semua if r.get("dicek")]
-    ket, pilih = st.columns([2.4, 1], vertical_alignment="center")
-    ket.caption("Nominal di foto ini belum yakin terbaca, jadi belum masuk total infak. Lihat fotonya, "
-                "isi nominal yang benar, lalu simpan. Isi 0 kalau ternyata bukan uang.")
-    tab = pilih.segmented_control("Tampilkan", ["Belum dicek", "Sudah dicek"], default="Belum dicek",
-                                  key="tab_ragu", label_visibility="collapsed") or "Belum dicek"
-    if tab == "Sudah dicek":
-        if not sudah:
-            st.caption("Belum ada foto yang dicek.")
-            return
-        tabel = pd.DataFrame([{
-            "foto": f"{ke_waktu(r['waktu']):%d/%m %H.%M}" if ke_waktu(r.get("waktu")) else "-",
-            "hasil cek": format_rp(r["nominal_cek"]) if r.get("nominal_cek") else "Bukan uang",
-            "dicek pada": f"{ke_waktu(r['dicek_pada']):%d/%m %H.%M}" if ke_waktu(r.get("dicek_pada")) else "-",
-        } for r in sudah])
-        st.dataframe(tabel, hide_index=True, width="stretch")
-        return
-    if not belum:
-        st.markdown('<div class="kosong-ragu">Semua infak sudah terbaca. Tidak ada foto yang perlu dicek.</div>',
-                    unsafe_allow_html=True)
-        return
-    tampil, per_baris = belum[:6], 3
-    for mulai in range(0, len(tampil), per_baris):
-        kolom = st.columns(per_baris, gap="medium")
-        for r, kol in zip(tampil[mulai:mulai + per_baris], kolom):
-            with kol.container(border=True):
-                st.image(_foto_ragu(r), width="stretch")
-                w = ke_waktu(r.get("waktu"))
-                tebak = ", ".join(f"{it['kelas']} {it['confidence']:.0%}" for it in r.get("items", [])) or "tidak ada"
-                st.caption(f"{tanggal_id(w.date()) + ', ' + f'{w:%H.%M}' if w else ''}<br>"
-                           f"Tebakan model: {tebak}", unsafe_allow_html=True)
-                with st.form(f"cek_{r['nama']}", border=False):
-                    nominal = st.number_input("Nominal hasil cek (Rp)", min_value=0, max_value=100_000_000,
-                                              step=1000, value=int(r.get("tebakan") or 0), key=f"nom_{r['nama']}")
-                    if st.form_submit_button("Simpan hasil cek", type="primary", width="stretch"):
-                        salah = cek_ragu(r["nama"], nominal)
-                        if salah:
-                            st.error(salah)
-                        else:
-                            st.toast(f"Tersimpan. {format_rp(nominal)} ditambahkan ke total infak." if nominal
-                                     else "Tersimpan sebagai bukan uang.")
-                            st.rerun()
-    if len(belum) > len(tampil):
-        st.caption(f"Masih ada {len(belum) - len(tampil)} foto lain. Foto berikutnya muncul setelah yang di atas dicek.")
+def judul(teks: str, lead: str = ""):
+    st.markdown(f'<h2 class="jd">{teks}</h2>' + (f'<p class="lead">{lead}</p>' if lead else ""), unsafe_allow_html=True)
+
+
+def _kunci_gemini() -> tuple[str | None, str]:
+    """Kunci dari environment atau .streamlit/secrets.toml (asisten.baca_pengaturan), lalu st.secrets
+    (Streamlit Community Cloud). Kunci tidak pernah ditampilkan atau dicatat."""
+    kunci, model = asisten.baca_pengaturan()
+    if not kunci:
+        try:
+            kunci = (str(st.secrets.get("GEMINI_API_KEY", "")).strip() or None)
+            model = str(st.secrets.get("GEMINI_MODEL", model)).strip() or model
+        except Exception:        # tidak ada secrets sama sekali
+            pass
+    return kunci, model
+
+
+TANYA_SAMBUTAN = ("Assalamu'alaikum. Mau tahu apa soal infak? Pilih pertanyaan cepat di bawah, atau tulis sendiri "
+                  "dengan bahasa sehari-hari, misalnya \"minggu lalu dapat berapa?\".")
+
+
+def _buka_tanya():
+    st.session_state["halaman"] = "tanya"
+    st.query_params["hal"] = "tanya"
+
+
+def _tutup_tanya():
+    st.session_state["halaman"] = "utama"
+    st.query_params.pop("hal", None)
+
+
+def _catat_tanya(pertanyaan: str, hasil: dict):
+    obrolan = st.session_state.setdefault("obrolan", [])
+    obrolan.append({"tanya": pertanyaan, "hasil": hasil})
+    del obrolan[:-20]                      # simpan 20 tanya-jawab terakhir saja
+
+
+# Tombol bisa digeser (mouse atau sentuh). Saat dilepas menempel ke tepi kiri/kanan terdekat, posisinya diingat
+# browser (localStorage), dan otomatis naik kalau menutupi bar footer. Klik biasa tetap membuka halaman Tanya.
+SKRIP_GESER_TANYA = """<script>
+(function () {
+  const KUNCI = "kotakAmal.posisiTanya", TEPI = 14, AMBANG = 6;
+  const baca = () => { try { return JSON.parse(localStorage.getItem(KUNCI)); } catch (e) { return null; } };
+  const simpan = (p) => { try { localStorage.setItem(KUNCI, JSON.stringify(p)); } catch (e) {} };
+  function taruh(el, p) {
+    if (!p) return;
+    const h = el.offsetHeight || 60, w = el.offsetWidth || 60;
+    const top = Math.min(Math.max(TEPI, p.y * innerHeight), innerHeight - h - TEPI);
+    el.style.top = top + "px"; el.style.bottom = "auto";
+    el.style.left = p.sisi === "kiri" ? TEPI + "px" : (innerWidth - w - TEPI) + "px"; el.style.right = "auto";
+  }
+  function hindariFooter(el) {
+    const bar = document.querySelector(".kaki .fi");
+    const t = getComputedStyle(el).transform, geserSekarang = (t && t !== "none") ? new DOMMatrix(t).m42 : 0;
+    const f = el.getBoundingClientRect(), bawahAsli = f.bottom - geserSekarang;
+    let geser = 0;
+    if (bar) {
+      const b = bar.getBoundingClientRect();
+      if (b.top < innerHeight && bawahAsli > b.top - 10) geser = -(bawahAsli - b.top + 14);
+    }
+    const baru = geser ? "translateY(" + Math.round(geser) + "px)" : "";
+    if (el.style.transform !== baru) el.style.transform = baru;
+  }
+  function pasang(el) {
+    if (el.dataset.geser) return;
+    el.dataset.geser = "1";
+    taruh(el, baca());
+    let awal = null, diseret = false, tahanKlik = false;
+    el.addEventListener("pointerdown", (e) => {
+      const r = el.getBoundingClientRect();
+      awal = { x: e.clientX, y: e.clientY, l: r.left, t: r.top, id: e.pointerId }; diseret = false;
+    });
+    addEventListener("pointermove", (e) => {
+      if (!awal) return;
+      const dx = e.clientX - awal.x, dy = e.clientY - awal.y;
+      if (!diseret && Math.hypot(dx, dy) < AMBANG) return;
+      diseret = true; el.classList.add("diseret"); el.classList.remove("lepas"); el.style.transform = "";
+      el.style.left = Math.min(Math.max(0, awal.l + dx), innerWidth - el.offsetWidth) + "px";
+      el.style.top = Math.min(Math.max(0, awal.t + dy), innerHeight - el.offsetHeight) + "px";
+      el.style.right = "auto"; el.style.bottom = "auto";
+    });
+    const selesai = () => {
+      if (!awal) return;
+      awal = null;
+      if (!diseret) return;
+      el.classList.remove("diseret"); el.classList.add("lepas");
+      const r = el.getBoundingClientRect();
+      const p = { sisi: (r.left + r.width / 2) < innerWidth / 2 ? "kiri" : "kanan", y: r.top / innerHeight };
+      simpan(p); taruh(el, p); tahanKlik = true;
+      setTimeout(() => { tahanKlik = false; }, 80);   // hanya menahan klik yang ikut terpicu oleh lepasnya seretan
+      setTimeout(() => hindariFooter(el), 280);
+    };
+    addEventListener("pointerup", selesai);
+    addEventListener("pointercancel", selesai);
+    el.addEventListener("click", (e) => { if (tahanKlik) { e.stopPropagation(); e.preventDefault(); tahanKlik = false; } }, true);
+  }
+  function cari() {
+    const el = document.querySelector(".st-key-fab_tanya");
+    if (el) { pasang(el); hindariFooter(el); }
+  }
+  if (!window.__geserTanya) {
+    window.__geserTanya = true;
+    new MutationObserver(cari).observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("scroll", cari, true);
+    addEventListener("resize", () => { const el = document.querySelector(".st-key-fab_tanya"); if (el) { taruh(el, baca()); hindariFooter(el); } });
+  }
+  cari();
+})();
+</script>"""
+
+
+def tombol_tanya_melayang():
+    """Tombol bulat emas di pojok kanan bawah dashboard: membuka halaman Tanya Kotak Amal. Bisa digeser."""
+    with st.container(key="fab_tanya"):
+        st.button(":material/forum:", key="btn_fab_tanya", on_click=_buka_tanya, help="Tanya Kotak Amal (bisa digeser)")
+        try:
+            st.html(SKRIP_GESER_TANYA, unsafe_allow_javascript=True)
+        except TypeError:        # Streamlit lama tanpa unsafe_allow_javascript: tombol tetap jalan, hanya tidak bisa digeser
+            pass
+        pasang_skrip_pindah()
+        try:
+            st.html(SKRIP_BUNYI_ALARM, unsafe_allow_javascript=True)
+        except TypeError:
+            pass
+
+
+SKRIP_PINDAH_HALAMAN = """<script>
+(function () {
+  // Saat pindah antara dashboard dan halaman Tanya, Streamlit membiarkan elemen halaman lama tampil (ditandai
+  // data-stale) sampai diganti. Selama perpindahan, elemen basi itu disembunyikan lewat kelas pada elemen body.
+  if (window.__pindahHalaman) return;
+  window.__pindahHalaman = true;
+  let mulai = 0;
+  const keAtas = () => {
+    const wadah = document.querySelector('[data-testid="stMain"]');
+    if (wadah) wadah.scrollTo({ top: 0, behavior: "instant" });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
+  const selesaiKah = () => {
+    if (!document.body.classList.contains("pindah-halaman")) return;
+    keAtas();
+    const lama = Date.now() - mulai;
+    if ((lama > 200 && !document.querySelector('[data-stale="true"]')) || lama > 5000)
+      document.body.classList.remove("pindah-halaman");
+  };
+  document.addEventListener("click", (e) => {
+    if (e.target.closest(".st-key-btn_kembali button, .st-key-fab_tanya button")) {
+      mulai = Date.now(); document.body.classList.add("pindah-halaman");
+      setTimeout(selesaiKah, 5100);
+    }
+  }, true);
+  new MutationObserver(selesaiKah).observe(document.body, { childList: true, subtree: true, attributes: true,
+                                                            attributeFilter: ["data-stale"] });
+})();
+</script>"""
+
+
+SKRIP_BUNYI_ALARM = """<script>
+(function () {
+  // Selama buzzer kotak berbunyi (panel status merah), HP pengurus ikut berbunyi dan bergetar dengan pola yang
+  // sama dengan buzzer. Browser baru mengizinkan suara setelah halaman disentuh sekali, jadi suara disiapkan
+  // pada sentuhan/klik pertama. Kalau buzzer dimatikan dari dashboard, HP juga diam.
+  if (window.__bunyiAlarm) return;
+  window.__bunyiAlarm = true;
+  let ctx = null, timer = null, aktif = "Normal";
+  const siapkan = () => {
+    try {
+      ctx = ctx || new (window.AudioContext || window.webkitAudioContext)();
+      if (ctx.state === "suspended") ctx.resume();
+    } catch (e) {}
+  };
+  ["pointerdown", "keydown", "touchstart"].forEach((ev) => addEventListener(ev, siapkan, { capture: true, passive: true }));
+  const bip = (mulai, lama) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "square"; o.frequency.value = 2300;
+    g.gain.setValueAtTime(0.0001, mulai);
+    g.gain.exponentialRampToValueAtTime(0.2, mulai + 0.01);
+    g.gain.setValueAtTime(0.2, mulai + lama - 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, mulai + lama);
+    o.connect(g); g.connect(ctx.destination); o.start(mulai); o.stop(mulai + lama + 0.03);
+  };
+  const POLA = { Diguncang: [[0, 0.1], [0.18, 0.1], [0.36, 0.1], [0.54, 0.1], [0.72, 0.1]],
+                 Diangkat: [[0, 0.3], [0.55, 0.3]], Terguling: [[0, 1.3]] };
+  const GETAR = { Diguncang: [100, 80, 100, 80, 100], Diangkat: [300, 250, 300], Terguling: [1300] };
+  const putar = () => {
+    if (navigator.vibrate) { try { navigator.vibrate(GETAR[aktif] || 0); } catch (e) {} }
+    if (!ctx || ctx.state !== "running") return;
+    const t = ctx.currentTime + 0.02;
+    (POLA[aktif] || []).forEach(([d, l]) => bip(t + d, l));
+  };
+  const cek = () => {
+    const el = document.querySelector(".penanda-alarm");
+    const baru = el && el.dataset.bisu !== "1" ? el.dataset.alarm : "Normal";
+    if (baru === aktif) return;
+    aktif = baru; clearInterval(timer); timer = null;
+    if (aktif !== "Normal") { putar(); timer = setInterval(putar, 1500); }
+    else if (navigator.vibrate) { try { navigator.vibrate(0); } catch (e) {} }
+  };
+  new MutationObserver(cek).observe(document.body, { childList: true, subtree: true, attributes: true,
+                                                    attributeFilter: ["data-alarm", "data-bisu"] });
+  cek();
+})();
+</script>"""
+
+
+# Tombol "Aktifkan notifikasi di perangkat ini" (panel Alarm). Harus tombol HTML biasa, bukan st.button: browser
+# hanya mau meminta izin notifikasi tepat saat pengguna menekan tombol. Alur lengkap ada di notif_web.py.
+HTML_NOTIF_PERANGKAT = """<div class="notif-perangkat" data-server="__SERVER__">
+<button type="button" class="tombol-notif">Aktifkan notifikasi di perangkat ini</button>
+<p class="notif-ket">Perangkat ini ikut berbunyi saat alarm menyala, walaupun dashboard diminimalkan atau browser ditutup.</p>
+</div>
+<script>
+(function () {
+  const KET_AWAL = "Perangkat ini ikut berbunyi saat alarm menyala, walaupun dashboard diminimalkan atau browser ditutup.";
+  const keBytes = (b64) => {
+    const s = atob((b64 + "===".slice((b64.length + 3) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+    return Uint8Array.from(s, (c) => c.charCodeAt(0));
+  };
+  const samaKunci = (a, b) => a && b && a.byteLength === b.byteLength && new Uint8Array(a).every((v, i) => v === b[i]);
+  const namaPerangkat = () => {
+    const u = navigator.userAgent;
+    const os = /Android/.test(u) ? "Android" : /iPhone|iPad/.test(u) ? "iPhone/iPad" : /Windows/.test(u) ? "Windows"
+             : /Mac/.test(u) ? "Mac" : /Linux/.test(u) ? "Linux" : "Perangkat";
+    const br = /Edg[/]/.test(u) ? "Edge" : /Firefox[/]/.test(u) ? "Firefox" : /Chrome[/]/.test(u) ? "Chrome"
+             : /Safari[/]/.test(u) ? "Safari" : "Browser";
+    return os + ", " + br;
+  };
+  function pasang(kotak) {
+    if (kotak.dataset.siap) return;
+    kotak.dataset.siap = "1";
+    const server = kotak.dataset.server.replace(/[/]+$/, "");
+    const tombol = kotak.querySelector(".tombol-notif"), ket = kotak.querySelector(".notif-ket");
+    const tampil = (teks, ketTeks, aktif, mati) => {
+      tombol.textContent = teks; ket.textContent = ketTeks;
+      tombol.classList.toggle("aktif", !!aktif); tombol.disabled = !!mati;
+    };
+    const iOS = /iPhone|iPad/.test(navigator.userAgent);
+    if (!window.isSecureContext || !("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+      return tampil("Notifikasi belum bisa di perangkat ini", iOS
+        ? "Di iPhone/iPad, tambahkan dashboard ke Layar Utama (Bagikan, Tambah ke Layar Utama), lalu buka dari ikon itu."
+        : "Notifikasi alarm butuh dashboard yang dibuka lewat alamat https (dashboard online) atau localhost.", false, true);
+    }
+    const urlSW = "app/static/sw-alarm.js?server=" + encodeURIComponent(server)
+                + "&dashboard=" + encodeURIComponent(location.origin + location.pathname);
+    // navigator.serviceWorker.ready tidak bisa dipakai: service worker ini di folder static/, bukan pengendali
+    // halaman dashboard. Tunggu service worker-nya aktif langsung (maks. 15 detik).
+    const aktifSW = (reg) => new Promise((ok, gagal) => {
+      if (reg.active) return ok(reg);
+      const w = reg.installing || reg.waiting;
+      const batas = setTimeout(() => gagal(new Error("service worker tidak aktif")), 15000);
+      w.addEventListener("statechange", () => {
+        if (w.state === "activated") { clearTimeout(batas); ok(reg); }
+        if (w.state === "redundant") { clearTimeout(batas); gagal(new Error("service worker gagal dipasang")); }
+      });
+    });
+    const daftarkan = async (langganan) => {
+      const r = await fetch(server + "/push/daftar", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ langganan: langganan.toJSON(), perangkat: namaPerangkat() }) });
+      if (!r.ok) throw new Error("server");
+    };
+    const aktifkan = async (minta) => {
+      if (Notification.permission === "denied") {
+        return tampil("Aktifkan notifikasi di perangkat ini", "Notifikasi diblokir browser. Izinkan lewat ikon gembok "
+          + "di kolom alamat, lalu tekan tombol ini lagi.");
+      }
+      if (Notification.permission !== "granted") {
+        if (!minta) return tampil("Aktifkan notifikasi di perangkat ini", KET_AWAL);
+        if ((await Notification.requestPermission()) !== "granted") {
+          return tampil("Aktifkan notifikasi di perangkat ini", "Izin notifikasi belum diberikan. Tekan tombol ini lagi "
+            + "lalu pilih Izinkan.");
+        }
+      }
+      tampil("Mengaktifkan...", KET_AWAL, false, true);
+      let kunci;
+      try {
+        kunci = keBytes((await (await fetch(server + "/push/kunci", { cache: "no-store" })).json()).kunci);
+      } catch (e) {
+        return tampil("Aktifkan notifikasi di perangkat ini", "Server kotak tidak terhubung. Nyalakan server.py, lalu coba lagi.");
+      }
+      try {
+        const reg = await navigator.serviceWorker.register(urlSW, { scope: "app/static/" });
+        await aktifSW(reg);
+        let langganan = await reg.pushManager.getSubscription();
+        if (langganan && !samaKunci(langganan.options.applicationServerKey, kunci)) {
+          await langganan.unsubscribe(); langganan = null;
+        }
+        langganan = langganan || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: kunci });
+        await daftarkan(langganan);
+        tampil("Matikan notifikasi di perangkat ini", "Notifikasi alarm aktif. Perangkat ini berbunyi saat buzzer kotak "
+          + "berbunyi, walaupun dashboard ditutup.", true);
+      } catch (e) {
+        tampil("Aktifkan notifikasi di perangkat ini", "Gagal mengaktifkan notifikasi (" + (e && e.message || e)
+          + "). Coba lagi, atau pakai Chrome/Edge/Firefox versi terbaru.");
+      }
+    };
+    const matikan = async () => {
+      tampil("Mematikan...", "", true, true);
+      try {
+        const reg = await navigator.serviceWorker.getRegistration("app/static/");
+        const langganan = reg && await reg.pushManager.getSubscription();
+        if (langganan) {
+          fetch(server + "/push/hapus", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ endpoint: langganan.endpoint }) }).catch(() => {});
+          await langganan.unsubscribe();
+        }
+      } catch (e) {}
+      tampil("Aktifkan notifikasi di perangkat ini", "Notifikasi alarm dimatikan di perangkat ini.");
+    };
+    tombol.addEventListener("click", () => (tombol.classList.contains("aktif") ? matikan() : aktifkan(true)));
+    aktifkan(false);    // sudah pernah diizinkan: pastikan tetap terdaftar di server, tanpa bertanya lagi
+  }
+  document.querySelectorAll(".notif-perangkat").forEach(pasang);
+})();
+</script>"""
+
+
+def tombol_notif_perangkat():
+    try:
+        st.html(HTML_NOTIF_PERANGKAT.replace("__SERVER__", html.escape(server_url(), quote=True)),
+                unsafe_allow_javascript=True)
+    except TypeError:        # Streamlit lama: tombol tidak tersedia, alarm di dashboard tetap jalan
+        pass
+
+
+def pasang_skrip_pindah():
+    try:
+        st.html(SKRIP_PINDAH_HALAMAN, unsafe_allow_javascript=True)
+    except TypeError:        # Streamlit lama: perpindahan tetap jalan, hanya tanpa penyembunyian sisa halaman
+        pass
+
+
+def _gelembung_kotak(isi: str, periode: str = "", gagal: bool = False) -> str:
+    bawah = f'<div class="cb-periode">{html.escape(periode)}</div>' if periode else ""
+    return (f'<div class="cb kotak{" gagal" if gagal else ""}"><img class="cb-av" src="{G["ikon"]}" alt="">'
+            f'<div class="cb-isi">{html.escape(isi)}{bawah}</div></div>')
+
+
+def halaman_tanya():
+    """Halaman obrolan "Tanya Kotak Amal" (asisten.py). Gemini hanya memilih maksud + periode; angka dihitung
+    asisten.py dari catatan. Hanya membaca. Tombol cepat jalan tanpa internet dan tanpa kunci."""
+    with st.container(key="hal_tanya"):
+        with st.container(key="tanya_halaman"):
+            st.button("Kembali ke dashboard", icon=":material/arrow_back:", key="btn_kembali", on_click=_tutup_tanya)
+            pasang_skrip_pindah()
+            st.markdown('<h1 class="tanya-judul">Tanya Kotak Amal</h1>'
+                        '<p class="tanya-sub">Jawaban dihitung dari catatan infak dan pengeluaran yang tersimpan di kotak.</p>',
+                        unsafe_allow_html=True)
+            baris = [_gelembung_kotak(TANYA_SAMBUTAN)]
+            for item in st.session_state.get("obrolan", []):
+                h = item["hasil"]
+                baris.append(f'<div class="cb saya"><div class="cb-isi">{html.escape(item["tanya"])}</div></div>')
+                baris.append(_gelembung_kotak(h["jawaban"], f'Periode: {h["rentang"]}' if h["rentang"] else "", not h["ok"]))
+            st.markdown(f'<div class="obrolan">{"".join(baris)}</div>', unsafe_allow_html=True)
+            with st.container(key="tanya_cepat", horizontal=True, gap="small"):
+                for tulisan, intent, periode in asisten.TOMBOL_CEPAT:
+                    if st.button(tulisan, key=f"cepat_{intent}", width="content"):
+                        _catat_tanya(tulisan, asisten.jawab(intent, periode, asisten.ambil_data(server_url())))
+                        st.rerun()
+            st.markdown('<p class="tanya-privasi">Pertanyaan yang diketik dibaca oleh Gemini (Google), jadi jangan menulis '
+                        'nama atau data pribadi. Tombol pertanyaan cepat tidak memakai internet.</p>', unsafe_allow_html=True)
+    pertanyaan = st.chat_input("Tulis pertanyaan di sini", max_chars=asisten.MAKS_HURUF, key="chat_tanya")
+    if pertanyaan:
+        with st.spinner("Membaca pertanyaan..."):
+            kunci, model = _kunci_gemini()
+            hasil = asisten.tanya(pertanyaan, asisten.ambil_data(server_url()), kunci, model)
+        _catat_tanya(" ".join(pertanyaan.split()), hasil)
+        st.rerun()
 
 
 def halaman_utama():
-    @st.fragment(run_every=tick())
-    def bagian_uang():
+    """Tiap halaman dibungkus wadah ber-key sendiri di posisi yang sama. Saat pindah halaman, Streamlit mengganti
+    seluruh wadah lama sekaligus, jadi sisa gelembung chat / panel tidak tertinggal beberapa milidetik."""
+    if st.session_state.get("halaman", st.query_params.get("hal", "utama")) == "tanya":
+        halaman_tanya()
+        return
+    with st.container(key="hal_utama"):
+        isi_dashboard()
+
+
+def isi_dashboard():
+    # Pengaturan ada di dalam Detail teknis yang tidak dirender saat tertutup. Menulis ulang nilainya di sini
+    # mencegah Streamlit menghapusnya, jadi alamat server dan jeda pembaruan tetap tersimpan.
+    for k in ("refresh", "server"):
+        if k in st.session_state:
+            st.session_state[k] = st.session_state[k]
+    if "toast" in st.session_state:
+        st.toast(st.session_state.pop("toast"), icon=":material/check_circle:")
+
+    # Jadwal pembaruan dibuat hemat supaya ringan di HP murah: status keamanan tetap mengikuti pengaturan
+    # (default 1 detik), bagian lain yang jarang berubah diperbarui lebih jarang. Tampilan tidak berubah.
+    @st.fragment(run_every=max(tick(), 3))
+    def atas():
         snap = ambil(bagian="beranda")
+        kepala(snap)
         if snap["terhubung"]:
-            hero_uang(snap, sum(1 for r in ambil_ragu() if not r.get("dicek")))
-            return
-        st.markdown(f'<div class="hero" style="background:{latar_banner()}">'
-                    f'<div><div class="nama">{html.escape(NAMA_KOTAK)}</div>'
-                    f'<div class="tgl">{tanggal_id(date.today())}</div></div>'
-                    f'<div><div class="label">Server tidak terhubung</div>'
-                    f'<div class="ket">Jalankan server.py, lalu halaman ini tersambung sendiri. '
-                    f'Alamat server bisa diubah di "Pengaturan dashboard" di bawah. '
-                    f'({html.escape(str(snap["error"])[:90])})</div></div></div>', unsafe_allow_html=True)
+            hero_uang(snap)
+        else:
+            hero_putus(snap)
+
+    atas()
+    tombol_tanya_melayang()
+    kotak_ragu()
+
+    # ------------------------------------------------ keamanan
+    judul("Keamanan kotak", "Sensor gerak membaca kotak setiap detik, lalu model AI menentukan kotak sedang normal, "
+                            "diguncang, diangkat, atau terguling.")
 
     @st.fragment(run_every=tick())
-    def bagian_status():
+    def status():
         snap = ambil(bagian="status")
         if snap["terhubung"]:
-            kartu_status(snap)
+            panel_status(snap)
 
-    @st.fragment(run_every=tick())
-    def bagian_isi():
-        snap = ambil(bagian="status")
-        if snap["terhubung"]:
-            kartu_isi(snap)
-
-    @st.fragment
-    def pengaturan_alarm():
-        snap = ambil(bagian="status")
-        mati = not snap["terhubung"]
-        admin = snap.get("admin", {}) if not mati else {}
-        with st.container(border=True):
-            st.markdown('<div class="judul-kartu">Pengaturan Alarm</div>', unsafe_allow_html=True)
+    status()
+    with st.container(key="baris3"):
+        a, b, c = st.columns([1.1, 1.05, 1], gap="medium")
+    with a, st.container(key="panel_sensor"):
+        @st.fragment(run_every=max(tick(), 2))
+        def sensor():
+            snap = ambil(bagian="status")
+            panel_sensor(snap if snap["terhubung"] else {"mpu": pd.DataFrame()})
+        sensor()
+    with b, st.container(key="panel_isi"):
+        @st.fragment(run_every=max(tick(), 5))
+        def isi():
+            snap = ambil(bagian="beranda")
+            if snap["terhubung"]:
+                panel_isi(snap)
+            else:
+                st.markdown('<div class="pj">Isi kotak</div><p class="sub">Menunggu server.py</p>', unsafe_allow_html=True)
+        isi()
+        # tombol di luar fragment otomatis: dialog tetap terbuka walau panel di atas diperbarui tiap detik
+        with st.container(key="btn_kosongkan"):
+            if st.button("Kosongkan kotak", icon=":material/restart_alt:", width="stretch",
+                         help="Setelah uang dikeluarkan: angka Uang di dalam kotak kembali ke Rp0. Data lain tetap."):
+                st.session_state.pop("kode_kosong", None)
+                dialog_kosongkan()
+    with c, st.container(key="panel_alarm"):
+        @st.fragment
+        def alarm():
+            snap = ambil(bagian="status")
+            mati = not snap["terhubung"]
+            admin = snap.get("admin", {}) if not mati else {}
+            st.markdown('<div class="pj">Alarm</div>', unsafe_allow_html=True)
             nyala = not admin.get("buzzer_mati")
-            baru = st.toggle("On" if nyala else "Off", value=nyala, disabled=mati, key=f"alarm_{nyala}",
-                             help="Off saat kotak akan dipindah atau dibersihkan. Kejadian tetap dicatat.")
+            baru = st.toggle("Bunyikan buzzer saat kotak digerakkan", value=nyala, disabled=mati, key=f"alarm_{nyala}")
             if baru != nyala and aksi("buzzer_mati", on=not baru):
                 st.rerun()
-            if not nyala:
-                sejak = ke_waktu(admin.get("buzzer_mati_sejak"))
-                st.caption(f"Off{' sejak ' + f'{sejak:%H.%M}' if sejak else ''}: buzzer tidak berbunyi, "
-                           f"kejadian tetap dicatat. Kembalikan ke On setelah selesai.")
             if st.button("Hentikan alarm", type="primary", disabled=mati, width="stretch",
                          help="Buzzer berhenti sekarang. Berbunyi lagi kalau kotak masih digerakkan."):
                 if aksi("stop"):
                     st.toast("Perintah terkirim. Buzzer berhenti dalam sekitar 1 detik.")
+            if not nyala:
+                sejak = ke_waktu(admin.get("buzzer_mati_sejak"))
+                st.caption(f"Buzzer mati{' sejak ' + f'{sejak:%H.%M}' if sejak else ''}. Kejadian tetap dicatat. "
+                           f"Nyalakan lagi setelah selesai.")
+            else:
+                st.caption("Matikan sementara saat kotak dipindah atau dibersihkan. Kejadian tetap dicatat.")
+            tombol_notif_perangkat()
+        alarm()
 
-    bagian_uang()
-    st.write("")
-    a, b, c = st.columns([1.5, 1, 1.05], gap="medium")
-    with a:
-        bagian_status()
-    with b:
-        bagian_isi()
-    with c:
-        pengaturan_alarm()
+    # ------------------------------------------------ keuangan
+    judul("Keuangan", "Catat setiap pengeluaran kas. Total pengeluaran tidak bisa melebihi total infak yang terkumpul.")
+    bagian_keuangan()
 
-    # judul panel sengaja tetap (tanpa angka): kalau judul berubah, panel yang sedang dibuka ikut tertutup.
-    # Jumlah foto yang menunggu ditampilkan di banner atas.
-    with st.expander("Cek infak yang belum terbaca", icon=":material/photo_library:"):
-        bagian_ragu()
+    # ------------------------------------------------ riwayat
+    judul("Riwayat")
 
-    st.write("")
-    bagian_pengeluaran()
-
-    @st.fragment(run_every=max(tick(), 3))
+    @st.fragment(run_every=max(tick(), 10))
     def riwayat():
         snap = ambil(bagian="riwayat")
         if not snap["terhubung"]:
+            st.caption("Menunggu server.py.")
             return
         snap["ragu"] = ambil_ragu()
         mpu, don = snap["mpu"], snap["donasi"]
-        st.write("")
-        kiri, kanan = st.columns([1.75, 1], gap="large")
+        with st.container(key="baris_riwayat"):
+            kiri, kanan = st.columns([1.6, 1], gap="large")
         with kiri:
-            judul, pilih = st.columns([1, 1.3], vertical_alignment="center")
-            judul.markdown("### Riwayat")
-            jenis = pilih.segmented_control("Grafik", ["Gerakan 10 menit", "Infak 7 hari"], default="Gerakan 10 menit",
-                                            key="jenis_grafik", label_visibility="collapsed") or "Gerakan 10 menit"
-            if jenis == "Gerakan 10 menit":
+            jenis = st.segmented_control("Grafik", ["Gerakan 10 menit terakhir", "Infak 7 hari terakhir"],
+                                         default="Gerakan 10 menit terakhir", key="jenis_grafik",
+                                         label_visibility="collapsed") or "Gerakan 10 menit terakhir"
+            if jenis.startswith("Gerakan"):
                 if mpu.empty:
                     st.caption("Belum ada data gerakan.")
                 else:
                     view = mpu[mpu["waktu"] >= mpu["waktu"].iloc[-1] - pd.Timedelta(minutes=10)]
-                    warna = alt.Color("label:N", title=None, scale=alt.Scale(
-                        domain=CLASSES, range=[CLASS_COLORS[c] for c in CLASSES]), legend=alt.Legend(orient="top"))
-                    garis = alt.Chart(view).mark_line(color="#9FBFAE", strokeWidth=1.4).encode(
-                        x=alt.X("waktu:T", title=None, axis=alt.Axis(format="%H.%M")),
+                    warna = alt.Color("label:N", scale=alt.Scale(domain=CLASSES, range=[CLASS_COLORS[c] for c in CLASSES]),
+                                      legend=None)
+                    garis = alt.Chart(view).mark_line(color="#9FBFAE", strokeWidth=1.5).encode(
+                        x=alt.X("waktu:T", title=None, axis=alt.Axis(format="%H.%M", tickCount=5)),
                         y=alt.Y("gyro_max:Q", title="putaran (°/s)"))
-                    titik = alt.Chart(view).mark_circle(size=34, opacity=.95).encode(
+                    titik = alt.Chart(view).mark_circle(size=36, opacity=.95).encode(
                         x="waktu:T", y="gyro_max:Q", color=warna,
                         tooltip=[alt.Tooltip("waktu:T", format="%H.%M.%S", title="Waktu"),
-                                 alt.Tooltip("label:N", title="Prediksi"),
+                                 alt.Tooltip("label:N", title="Tebakan model"),
                                  alt.Tooltip("confidence:Q", format=".0%", title="Keyakinan")])
-                    st.altair_chart((garis + titik).properties(height=270, background="transparent")
-                                    .configure_view(strokeWidth=0)
-                                    .configure_axis(grid=False, labelColor=TEKS_PUDAR, titleColor=TEKS_PUDAR,
-                                                    domainColor="#C5D6CC", labelFont="Readex Pro", titleFont="Readex Pro")
-                                    .configure_legend(labelFont="Readex Pro", labelColor=TEKS_PUDAR),
-                                    width="stretch")
+                    st.altair_chart(_gaya_grafik(garis + titik), width="stretch")
+                    st.markdown('<div class="leg">' + "".join(f'<span><i style="background:{CLASS_COLORS[c]}"></i>{c}</span>'
+                                                              for c in CLASSES) + '</div>'
+                                '<p class="cap">Setiap titik adalah satu detik. Tinggi garis menunjukkan seberapa kencang kotak '
+                                'berputar (derajat per detik), dan warna titik adalah tebakan model AI pada detik itu.</p>',
+                                unsafe_allow_html=True)
             else:
                 ok = don[don["status"].isin(DIHITUNG)] if not don.empty else don
                 awal = date.today() - timedelta(days=6)
@@ -1003,57 +1484,70 @@ def halaman_utama():
                 df = pd.DataFrame({"hari": [f"{HARI[h.weekday()][:3]} {h.day}" for h in hari],
                                    "nominal": [int(per.get(h, 0)) for h in hari]})
                 st.altair_chart(_grafik_batang(df, "hari", "Hari"), width="stretch")
+                st.markdown('<p class="cap">Jumlah infak yang masuk setiap hari, termasuk koin dan nominal yang dicek manual. '
+                            'Arahkan kursor (atau ketuk) batang untuk melihat angkanya.</p>', unsafe_allow_html=True)
         with kanan:
-            st.markdown("### Aktivitas terakhir")
             item = umpan_aktivitas(snap)
-            if not item:
-                st.caption("Belum ada aktivitas.")
-            else:
-                baris = "".join(
-                    f'<li><span class="w">{pd.Timestamp(x["waktu"]):%H.%M}</span>'
-                    f'<span class="d" style="background:{x["warna"]}"></span>'
-                    f'<span class="t">{html.escape(x["teks"])}'
-                    f'{"<br><span>" + html.escape(x["sub"]) + "</span>" if x["sub"] else ""}</span></li>'
-                    for x in item)
-                st.markdown(f'<ul class="umpan">{baris}</ul>', unsafe_allow_html=True)
+            baris = "".join(f'<li><span class="ft">{pd.Timestamp(x["waktu"]):%H.%M}</span>'
+                            f'<span class="{x["gaya"]}">{html.escape(x["teks"])}</span>'
+                            f'<span class="fs">{html.escape(x["sub"])}</span></li>' for x in item)
+            st.markdown('<div class="sj">Aktivitas terakhir</div>' + (f'<ul class="feed">{baris}</ul>' if item else
+                        '<p class="sub">Belum ada aktivitas.</p>'), unsafe_allow_html=True)
 
     riwayat()
 
-    @st.fragment(run_every=max(tick(), 3))
-    def detail_sensor():
-        snap = ambil(bagian="status")
-        mpu = snap["mpu"] if snap["terhubung"] else pd.DataFrame()
-        if mpu.empty:
-            st.caption("Belum ada data.")
-            return
-        last = mpu.iloc[-1]
-        st.dataframe(pd.DataFrame({"fitur": FEATURES,
-                                   "nilai": [f"{last.get(k, float('nan')):.3f} {FEATURE_UNITS[k]}" for k in FEATURES]}),
-                     hide_index=True, width="stretch")
-        st.caption(f"Alarm menyala bila kelas bahaya dengan keyakinan ≥ {CONF_MIN:.0%} muncul "
-                   f"{CONFIRM_COUNT} detik berturut-turut, sama dengan firmware.")
+    # ------------------------------------------------ detail teknis
+    with st.container(key="detail_teknis"), st.expander("Detail teknis", icon=":material/tune:", key="buka_teknis",
+                                                         on_change="rerun"):
+        st.markdown('<p class="sub dt-sub">Untuk pengecekan alat dan pengaturan tampilan dashboard.</p>',
+                    unsafe_allow_html=True)
+        if st.session_state.get("buka_teknis"):     # tertutup = tidak ada yang diperbarui di HP
+            detail_teknis()
 
-    @st.fragment(run_every=max(tick(), 5))
-    def foto_terakhir():
-        snap = ambil(bagian="status")
-        if snap["terhubung"] and snap.get("foto"):
-            st.image(snap["foto"])
-            for it in (snap.get("money") or {}).get("items", []):
-                st.caption(f"{it['kelas']}: {format_rp(it.get('nominal', 0))}, keyakinan {it['confidence']:.0%}")
-        else:
-            st.caption("Belum ada foto.")
+    st.markdown(f'<div class="kaki"><div class="adegan" role="img" aria-label="Ilustrasi jemaah berjalan ke masjid dan beramal"></div>'
+                f'<div class="fi"><b>Kotak Amal Cerdas</b><span class="garis"></span>{G["besokkamis"]}</div></div>',
+                unsafe_allow_html=True)
 
-    st.write("")
-    x, y, z = st.columns(3)
-    with x.expander("Detail sensor"):
+
+def detail_teknis():
+    with st.container(key="baris_tek"):
+        x, y, z = st.columns(3, gap="medium")
+    with x, st.container(key="panel_fitur"):
+        @st.fragment(run_every=max(tick(), 3))
+        def detail_sensor():
+            snap = ambil(bagian="status")
+            mpu = snap["mpu"] if snap["terhubung"] else pd.DataFrame()
+            if mpu.empty:
+                baris = '<tr><td>Belum ada data.</td></tr>'
+            else:
+                last = mpu.iloc[-1]
+                baris = "".join(f'<tr><td>{k}</td><td class="num">{last.get(k, float("nan")):.3f} {FEATURE_UNITS[k]}'
+                                .replace(".", ",") + '</td></tr>' for k in FEATURES)
+            st.markdown(f'<div class="pj">Detail sensor</div><p class="sub">10 fitur yang dibaca model dalam satu detik</p>'
+                        f'<table class="ft2">{baris}</table><p class="sub" style="margin-top:.6rem">Alarm menyala bila kelas '
+                        f'bahaya dengan keyakinan ≥ {CONF_MIN:.0%} muncul {CONFIRM_COUNT} detik berturut-turut, sama dengan '
+                        f'firmware.</p>', unsafe_allow_html=True)
         detail_sensor()
-    with y.expander("Foto deteksi terakhir"):
+    with y, st.container(key="panel_foto"):
+        @st.fragment(run_every=max(tick(), 5))
+        def foto_terakhir():
+            snap = ambil(bagian="status")
+            money = (snap.get("money") or {}) if snap["terhubung"] else {}
+            items = money.get("items", [])
+            w = ke_waktu(money.get("waktu"))
+            ket = (f'{_waktu_pendek(w) + ", " if w else ""}terbaca {format_rp(money.get("total", 0))}' if items
+                   else "Belum ada foto." if not snap.get("foto") else "Tidak ada uang terbaca")
+            st.markdown(f'<div class="pj">Foto deteksi terakhir</div><p class="sub">{html.escape(ket)}</p>', unsafe_allow_html=True)
+            if snap.get("foto"):
+                st.image(snap["foto"], width="stretch")
+                for it in items:
+                    st.caption(f"{it['kelas']}: {format_rp(it.get('nominal', 0))}, keyakinan {it['confidence']:.0%}")
         foto_terakhir()
-    with z.expander("Pengaturan dashboard"):          # di luar fragment: perubahan memuat ulang seluruh halaman
-        st.select_slider("Perbarui tiap (detik)", options=[1, 2, 3, 5, 10], value=1, key="refresh")
-        st.text_input("Alamat server.py", SERVER_DEFAULT, key="server",
+    with z, st.container(key="panel_atur"):      # di luar fragment: perubahan memuat ulang seluruh halaman
+        st.markdown('<div class="pj">Pengaturan dashboard</div>', unsafe_allow_html=True)
+        st.select_slider("Perbarui tampilan setiap (detik)", options=[1, 2, 3, 5, 10], value=2, key="refresh")
+        st.text_input("Alamat server kotak", SERVER_DEFAULT, key="server",
                       help="Isi dengan alamat yang ditampilkan server.py saat dijalankan.")
-        #st.caption("Banner bisa memakai foto masjid sendiri: simpan sebagai assets/masjid.jpg lalu muat ulang halaman.")
 
 
 halaman_utama()

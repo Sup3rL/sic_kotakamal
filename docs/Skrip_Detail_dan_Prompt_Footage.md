@@ -42,7 +42,7 @@ Close-up of three pairs of hands sorting and counting piles of banknotes on a wo
 - **Kamera:** Dekat, bergeser dari buku ke laptop
 - **Suara:** Bunyi pena dan keyboard
 - **Pembicara:** A1 (suara)
-- **Narasi:** lalu disalin ke Excel. Jamaah baru tahu hasilnya Jumat berikutnya.
+- **Narasi:** lalu disalin ke Excel. Jemaah baru tahu hasilnya Jumat berikutnya.
 - **Subtitle:** then copied into Excel. The congregation only learns the total the following Friday.
 - **Rekam:** Rekam ulang
 
@@ -374,7 +374,7 @@ Medium shot of a middle-aged Indonesian mosque caretaker sitting calmly, looking
 
 ### P25 | 2:26–2:31 | 5 detik
 
-- **Gambar:** Jamaah bergantian memasukkan uang.
+- **Gambar:** Jemaah bergantian memasukkan uang.
 - **Kamera:** Dari samping
 - **Suara:** Suasana masjid
 - **Pembicara:** A2 (suara)
@@ -388,11 +388,11 @@ Side shot of two Indonesian worshippers in modest clothes taking turns to put a 
 
 ### P26 | 2:31–2:36 | 5 detik
 
-- **Gambar:** Pengurus menunjukkan catatan kepada jamaah.
+- **Gambar:** Pengurus menunjukkan catatan kepada jemaah.
 - **Kamera:** Dua orang, setinggi mata
 - **Suara:** Musik
 - **Pembicara:** A2 (suara)
-- **Narasi:** Saat jamaah bertanya, catatannya sudah ada.
+- **Narasi:** Saat jemaah bertanya, catatannya sudah ada.
 - **Subtitle:** When the congregation asks, the record is already there.
 - **Rekam:** Rekam ulang
 

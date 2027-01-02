@@ -9,16 +9,17 @@ Innovation Campus Batch 8. Di Stage 3 namanya masih Smart Kotak Amal, jadi lapor
   menyalakan alarm.
 - **Dashboard** menampilkan infak, pengeluaran, isi kotak, dan alarm untuk pengurus.
 
-Kedua model berjalan di laptop lewat `server.py`. Komunikasinya memakai HTTP di Wi-Fi lokal.
+Model uang (YOLO) berjalan di `server.py`; model gerakan berjalan di ESP32 utama sendiri, jadi alarm tetap bekerja tanpa server. ESP32 terhubung ke `server.py` di laptop (HTTP, Wi-Fi lokal) atau ke server online (HTTPS).
 
 ## Alur sistem
 
 ```text
 IR → ESP32 utama → trigger → ESP32-CAM → POST /capture → server.py (YOLO) → GET /lcd → LCD "Terima kasih! Rp…"
 Koin → CH-926 → ESP32 utama (hitung pulsa) → POST /coin → server.py → total infak
-MPU6050 → ESP32 utama (10 fitur/detik) → POST /mpu/predict → server.py (Random Forest) → respons → buzzer + LCD
+MPU6050 → ESP32 utama (10 fitur/detik → Random Forest di ESP32) → buzzer + LCD; hasilnya → POST /mpu/predict → server.py
 server.py → /dashboard.json, /mpu/history → dashboard.py (Streamlit)
-Pertanyaan pengurus → asisten.py (Gemini memilih maksud) → Python menghitung dari catatan   [belum dipasang di dashboard]
+Pertanyaan pengurus → asisten.py (Gemini memilih maksud) → Python menghitung dari catatan   [dashboard pengurus]
+server.py (alarm menyala) → Web Push → semua perangkat pengurus berbunyi, walau dashboard ditutup
 ```
 
 ## Struktur folder
@@ -35,15 +36,21 @@ data_bersih/               Dataset hasil cleaning + ringkasan cleaning
 docs/                      Panduan, alur workflow, laporan modeling, dokumen dataset, guideline SIC
 firmware/
   esp32_main/esp32_main.ino ESP32 utama: IR, servo, LED, 2x VL53L0X, CH-926 (koin), LCD, MPU6050, buzzer, HTTP
-  esp32_main/mpu_model.h    Model gerakan versi C untuk ESP32 (dibuat otomatis, belum dipakai esp32_main.ino)
+  esp32_main/mpu_model.h    Model gerakan versi C yang dijalankan ESP32 main (dibuat otomatis)
   esp32_cam/esp32_cam.ino   ESP32-CAM: capture dan kirim foto lewat HTTP
   */wifi_setup.h            Atur Wi-Fi + alamat server dari HP (WiFiManager); isi kedua salinan harus sama
   */secrets.example.h       Template Wi-Fi + alamat server; salin ke secrets.h (tidak di-commit)
 photos/                    Foto kamera
 scripts/                   record.py, clean_data.py, uji_skenario.py, uji_asisten.py, dan utilitas CSV
 server.py                  Server deteksi uang + klasifikasi MPU melalui HTTP
-dashboard.py               Dashboard Streamlit (data live dari server.py)
-asisten.py                 Tanya jawab catatan kotak lewat Gemini, siap dipasang ke dashboard (docs/ASISTEN.md)
+dashboard.py               Dashboard pengurus (data live dari server.py), responsif di HP sampai monitor
+dashboard_jamaah.py        Dashboard jemaah: laporan infak terbuka (saldo, pengeluaran, perkembangan infak)
+tampilan/                  Gaya bersama kedua dashboard (gaya.py) + banner masjid, ilustrasi footer, logo
+laporan_excel.py           Laporan kas infak .xlsx (tombol "Unduh laporan Excel" di dashboard)
+bukti.py                   Bukti pengeluaran (foto nota/kwitansi/barang/serah terima di hasil/bukti/)
+asisten.py                 Tanya jawab catatan kotak lewat Gemini, terpasang di dashboard pengurus (docs/ASISTEN.md)
+static/                    Banner & footer (dibuat otomatis) + sw-alarm.js (service worker notifikasi alarm)
+notif_web.py               Notifikasi alarm ke semua perangkat pengurus lewat Web Push (dipakai server.py)
 hasil/                     Output server (log, total, foto berkotak); dibuat otomatis, tidak di-commit
 ```
 
@@ -59,11 +66,17 @@ python ai/mpu6050/train.py
 
 Model dilatih dari sepuluh fitur per detik di `data_bersih/<Label>.csv`. Evaluasi memisahkan data berdasarkan sesi agar baris dari rekaman yang sama tidak bocor ke data latih dan validasi. Model dan laporan evaluasi ada di `ai/mpu6050/models/`. `train.py` juga membuat `firmware/esp32_main/mpu_model.h`.
 
-Untuk prediksi live, jalankan `server.py`. ESP32 main mengirim fitur MPU setiap detik lewat HTTP/Wi-Fi;
-tidak perlu menjalankan prediksi melalui Serial. Pastikan firmware `firmware/esp32_main/esp32_main.ino`
-sudah diunggah dan alamat `SERVER` menunjuk ke IP laptop. Hasil muncul di terminal server, dashboard, dan
-`http://localhost:8000/mpu/latest`. Jika kelas bahaya muncul dengan confidence ≥ 0,65 dua detik berturut-turut,
+Model gerakan berjalan di ESP32 main sendiri (`mpu_model.h`), jadi alarm tetap bekerja tanpa Wi-Fi atau server.
+Setiap detik ESP32 main mengirim fitur dan hasil tebakannya ke `server.py` untuk dashboard dan notifikasi. Pastikan
+firmware `firmware/esp32_main/esp32_main.ino` sudah diunggah dan alamat server sudah diisi lewat halaman Wi-Fi di HP:
+IP laptop (contoh `192.168.1.10`) atau alamat server online (contoh `nama-server.vercel.app`, otomatis memakai HTTPS).
+Hasil muncul di terminal server, dashboard, dan `http://localhost:8000/mpu/latest`. Jika kelas bahaya muncul dengan confidence ≥ 0,65 dua detik berturut-turut,
 ESP32 main membunyikan buzzer (GPIO 4) dan menampilkan `PERINGATAN!` di LCD.
+
+Saat buzzer berbunyi, semua perangkat pengurus yang sudah menekan **Aktifkan notifikasi di perangkat ini**
+(panel Alarm) ikut berbunyi lewat Web Push, walaupun dashboard diminimalkan atau browser ditutup. Murni website,
+tanpa aplikasi lain. Syarat: dashboard dibuka lewat `https` (dashboard online) atau `localhost`; iPhone/iPad harus
+menambahkan dashboard ke Layar Utama dulu. Kunci VAPID dibuat otomatis di `hasil/vapid.json` (tidak di-commit).
 
 ## Hasil uji model
 
@@ -82,15 +95,19 @@ Jalankan `server.py` dulu, lalu:
 ```bash
 ai\.venv\Scripts\python -m streamlit run dashboard.py      # Windows
 ai/.venv/bin/python -m streamlit run dashboard.py          # Linux
+
+# dashboard jemaah (bisa jalan bersamaan, beda port)
+ai\.venv\Scripts\python -m streamlit run dashboard_jamaah.py --server.port 8502
 ```
 
-Satu halaman untuk pengurus masjid:
+Dashboard pengurus (`dashboard.py`):
 
 - **Sisa saldo infak** (sorotan utama) beserta total infak terkumpul, dana yang sudah dialokasikan, dan infak hari ini.
 - **Status kotak** dari model MPU6050 (Aman / Kotak diguncang / diangkat / terguling) dengan bacaan sensor
   langsung: kemiringan, getaran, putaran.
-- **Isi uang kertas** dan **isi koin** (dua sensor jarak VL53L0X).
-- **Pengaturan Alarm**: saklar On/Off (Off saat kotak dipindah atau dibersihkan) dan tombol **Hentikan alarm**.
+- **Isi uang kertas** dan **isi koin** (dua sensor jarak VL53L0X), plus tombol **Kosongkan kotak** (lihat di bawah).
+- **Pengaturan Alarm**: saklar On/Off (Off saat kotak dipindah atau dibersihkan), tombol **Hentikan alarm**, dan
+  **Aktifkan notifikasi di perangkat ini** (Web Push). Selama alarm menyala, dashboard yang terbuka ikut berbunyi.
 - **Cek infak yang belum terbaca** (panel lipat): foto yang nominalnya belum yakin terbaca model
   (status `ragu`, tidak masuk total).
   Pengurus melihat fotonya, mengisi nominal yang benar (0 = bukan uang), lalu **Simpan hasil cek**; nominal
@@ -99,14 +116,27 @@ Satu halaman untuk pengurus masjid:
   kategori, nominal), lalu **Simpan perubahan**. Kategori baru bisa ditambahkan lewat **Kelola kategori**.
   Total pengeluaran tidak bisa melebihi infak terkumpul. Ringkasan di sebelahnya menampilkan total per
   kategori beserta peruntukannya. Data disimpan di `hasil/pengeluaran.json` dan `hasil/kategori.json`.
+  Setiap pengeluaran bisa diberi **bukti** (nota, kwitansi, foto barang, foto serah terima) di `hasil/bukti/`, dan
+  semua catatan bisa diunduh lewat **Unduh laporan Excel**.
 - **Riwayat**: grafik gerakan 10 menit terakhir atau infak 7 hari terakhir, plus daftar aktivitas terakhir.
-- Bagian lipat: detail 10 fitur sensor, foto deteksi uang terakhir, pengaturan dashboard
-  (interval refresh, alamat server).
+- **Detail teknis** (dropdown, hanya diperbarui saat dibuka): detail 10 fitur sensor, foto deteksi uang terakhir,
+  pengaturan dashboard (interval refresh, default 2 detik; alamat server).
+- **Tanya Kotak Amal**: tombol bulat di pojok kanan bawah (bisa digeser) membuka halaman chatbot `asisten.py`.
 
-### Reset semua data
+Dashboard jemaah (`dashboard_jamaah.py`) hanya membaca: saldo, buku kas beserta bukti pengeluaran, pembagian per
+kategori, perkembangan infak, dan infak terbaru. Tanpa alarm, foto, sensor, atau pengaturan.
 
-Tidak ada tombol reset di dashboard. Untuk mengulang dari nol (total infak, riwayat infak, riwayat gerakan,
-log alarm, foto ragu, pengeluaran), hentikan `server.py` dulu (Ctrl+C), lalu:
+### Kosongkan kotak (sehari-hari)
+
+Setelah isi kotak dikeluarkan, tekan **Kosongkan kotak** di panel "Isi kotak" pada dashboard. Isi nama petugas,
+hasil hitung tangan (opsional), centang, lalu ketik kode yang muncul (mis. `KOSONGKAN 4821`). Catatan uang di
+dalam kotak kembali ke Rp0 (LCD tidak terpengaruh, karena LCD hanya menampilkan nominal infak yang baru masuk), sedangkan total infak, saldo, dan riwayat tetap tersimpan
+(`hasil/pengosongan.json`, ikut masuk laporan Excel).
+
+### Reset semua data (hanya untuk membersihkan data uji coba)
+
+Untuk menghapus SEMUA data dan mengulang dari nol (total infak, riwayat infak, riwayat gerakan, log alarm,
+foto ragu, pengeluaran, riwayat pengosongan), hentikan `server.py` dulu (Ctrl+C), lalu:
 
 ```bash
 ai\.venv\Scripts\python scripts/reset_data.py          # Windows; ketik "reset" untuk konfirmasi
@@ -118,7 +148,6 @@ Dataset, model, dan kategori pengeluaran buatan sendiri tidak ikut terhapus.
 
 Data diambil lewat HTTP dari `server.py` (tanpa MQTT). Perintah pengurus dikirim ke `server.py` (`/admin/...`),
 lalu diteruskan ke ESP32 utama lewat balasan `POST /mpu/predict` (field `"buzzer"`).
-Foto masjid sendiri bisa dipakai sebagai banner: simpan sebagai `assets/masjid.jpg`.
 
 ## Panduan
 

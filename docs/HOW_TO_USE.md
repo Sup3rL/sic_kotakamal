@@ -34,14 +34,14 @@ sic_kotakamal/
 ├── firmware/
 │   ├── esp32_cam/esp32_cam.ino          # firmware ESP32-CAM (kirim foto ke server)
 │   ├── esp32_main/esp32_main.ino  # firmware ESP32 main (sensor, servo, trigger, buzzer, LCD)
-│   └── esp32_main/mpu_model.h     # model gerakan versi C, dibuat train.py (belum dipakai firmware)
+│   └── esp32_main/mpu_model.h     # model gerakan versi C, dibuat train.py, dijalankan ESP32 main
 ├── data/                          # dataset MPU6050 mentah & fitur sebelum cleaning
 ├── data_bersih/                   # dataset hasil cleaning (untuk train.py)
 ├── scripts/                       # perekaman, cleaning, dan utilitas dataset
 ├── docs/                          # panduan, alur data, laporan, dan guideline
 ├── server.py          # server AI: terima foto + deteksi otomatis
 ├── dashboard.py       # dashboard Streamlit (data live dari server.py)
-├── asisten.py         # tanya jawab catatan kotak lewat Gemini, belum dipasang ke dashboard (lihat ASISTEN.md)
+├── asisten.py         # tanya jawab catatan kotak lewat Gemini, halaman Tanya di dashboard pengurus (lihat ASISTEN.md)
 ├── ai/
 │   ├── money/
 │   │   ├── predict.py  # deteksi uang dari foto
@@ -160,10 +160,10 @@ foto di port **8000** serta fitur MPU di `POST /mpu/predict`.
 
 ## 7. Prediksi MPU6050 melalui HTTP
 
-Model `mpu6050_rf.joblib` berada di laptop dan dijalankan oleh `server.py`; model belum di-flash ke
-ESP32 (versi C-nya, `mpu_model.h`, sudah dibuat tetapi belum dipakai firmware). Jadi alarm membutuhkan Wi-Fi dan
-`server.py` yang menyala. Firmware ESP32 main menghitung sepuluh fitur dari MPU6050 setiap detik, lalu mengirimkannya
-ke `POST /mpu/predict` lewat Wi-Fi. Tidak perlu membuka Serial Monitor atau menjalankan script MPU
+Model gerakan ikut di-flash ke ESP32 main sebagai `mpu_model.h` (versi C dari `mpu6050_rf.joblib`). Firmware menghitung
+sepuluh fitur dari MPU6050 setiap detik dan menebak gerakannya sendiri, jadi alarm tetap bekerja walaupun Wi-Fi atau
+`server.py` mati. Fitur dan hasil tebakan tetap dikirim ke `POST /mpu/predict` untuk dashboard dan notifikasi
+pengurus. Alamat server diisi lewat halaman Wi-Fi di HP: IP laptop, atau alamat server online (otomatis HTTPS). Tidak perlu membuka Serial Monitor atau menjalankan script MPU
 terpisah. Saat operasi normal tidak perlu USB; USB hanya dipakai untuk flashing firmware atau
 perekaman dataset secara terpisah.
 
@@ -206,13 +206,13 @@ Dashboard berupa **satu halaman** untuk pengurus (tidak ada tab dan tidak ada mo
 | Cek infak yang belum terbaca | Foto berstatus `ragu`; pengurus mengisi nominal lalu **Simpan hasil cek** |
 | Pengeluaran & alokasi dana | Tabel pengeluaran + kategori, disimpan di `hasil/pengeluaran.json` dan `hasil/kategori.json` |
 | Riwayat | Grafik gerakan 10 menit terakhir / infak 7 hari terakhir + aktivitas terakhir |
-| Panel lipat | Detail 10 fitur sensor, foto deteksi terakhir, pengaturan dashboard |
+| Detail teknis (dropdown) | Detail 10 fitur sensor, foto deteksi terakhir, pengaturan dashboard |
 
 Metrik evaluasi model (accuracy, precision, recall, F1, confusion matrix) tidak lagi tampil di dashboard;
 lihat `ai/mpu6050/models/mpu6050_rf_evaluation.json` dan [Laporan_Modeling_MPU6050.md](Laporan_Modeling_MPU6050.md).
 
-Dashboard berjalan di jaringan lokal tanpa internet. Chatbot `asisten.py` belum dipasang di dashboard. Chatbot bisa dicoba
-lewat terminal, dengan `server.py` menyala. Pertanyaan bebas membutuhkan internet dan kunci Gemini, sedangkan perintah
+Dashboard berjalan di jaringan lokal tanpa internet. Chatbot `asisten.py` ada di halaman Tanya dashboard pengurus
+(tombol bulat kanan bawah). Chatbot juga bisa dicoba lewat terminal, dengan `server.py` menyala. Pertanyaan bebas membutuhkan internet dan kunci Gemini, sedangkan perintah
 `--cepat` tidak:
 
 ```powershell

@@ -57,7 +57,7 @@ Kalau sebuah kalimat di video tidak menjawab salah satu baris ini, kalimat itu b
 *Masuk potongan wawancara: "human error-nya pasti kecil sekali".*
 
 ### 9. Penutup, Tiara lalu berempat
-> Kami berharap Kotak Amal Cerdas bisa meringankan pekerjaan pengurus masjid, dan membuat jamaah lebih tenang saat berinfak. Sekian dari kami. Wassalamualaikum warahmatullahi wabarakatuh. Sampai jumpa lagi!
+> Kami berharap Kotak Amal Cerdas bisa meringankan pekerjaan pengurus masjid, dan membuat jemaah lebih tenang saat berinfak. Sekian dari kami. Wassalamualaikum warahmatullahi wabarakatuh. Sampai jumpa lagi!
 
 ## 3. Naskah PCA (maksimal 1 menit)
 
@@ -69,7 +69,7 @@ Kalau sebuah kalimat di video tidak menjawab salah satu baris ini, kalimat itu b
 >
 > **Syahril:** Kotak ini juga punya alarm, jadi kalau ada yang mencoba mengangkatnya, alarmnya langsung berbunyi. *(alarm 2 detik)*
 >
-> **Tiara:** Dengan begitu, pekerjaan pengurus jadi lebih ringan, dan jamaah bisa lebih tenang saat berinfak. Kalau teman-teman suka dengan ide ini, dukung kami, ya. Kami Tim BesokKamis dari UIN Syarif Hidayatullah Jakarta.
+> **Tiara:** Dengan begitu, pekerjaan pengurus jadi lebih ringan, dan jemaah bisa lebih tenang saat berinfak. Kalau teman-teman suka dengan ide ini, dukung kami, ya. Kami Tim BesokKamis dari UIN Syarif Hidayatullah Jakarta.
 
 Hashtag ditambahkan setelah diumumkan panitia.
 
@@ -87,14 +87,14 @@ Hashtag ditambahkan setelah diumumkan panitia.
 |---|---|---|
 | Ada 317.461 masjid per 28 Agustus 2026 (data SIMAS Kemenag) | [GoodStats](https://data.goodstats.id/statistic/10-provinsi-dengan-jumlah-masjid-terbanyak-agustus-2026-geVpP) | Laporan saja, tidak dipakai di video |
 | Penelitian terdahulu menunjukkan pencatatan keuangan masjid masih banyak yang manual, dan dokumentasinya belum tertata | [Izwandi dkk., 2026, JAPA 7(2), hal. 299-313](https://journal.unj.ac.id/unj/index.php/japa/article/download/70087/26278/209259) | Masalah pencatatan |
-| Studi yang sama, di Masjid Al-Huda: kas dicatat manual, belum ada SOP tertulis, dan akses jamaah ke informasi keuangan terbatas | Sama seperti di atas | Masalah keterbukaan |
+| Studi yang sama, di Masjid Al-Huda: kas dicatat manual, belum ada SOP tertulis, dan akses jemaah ke informasi keuangan terbatas | Sama seperti di atas | Masalah keterbukaan |
 | Dua pelaku mencuri 24 kali di 21 masjid di Mamuju, kerugian sekitar Rp10 juta | [RRI Mamuju, 31 Maret 2026](https://rri.co.id/mamuju/hukum/kriminalitas/2300811/polisi-ringkus-pelaku-pencurian-kotak-amal-21-masjid) | Masalah keamanan |
 | Kotak infak di Masjid Mujahidin Padang dibobol, kerugian sekitar Rp16-18 juta, termasuk santunan anak yatim. Pelakunya terekam kamera | [Pojoksatu, 20 Februari 2026](https://pojoksatu.id/nasional/viral-pemuda-bobol-kotak-amal-anak-yatim-di-masjid-padang-uang-rp18-juta-raib-dalam-semalam) | Kamera saja belum tentu mencegah |
 | Pengurus mengaku kadang ada salah input atau salah angka | Wawancara tim sendiri | Bukti langsung dari lapangan |
 
 ### Draf paragraf latar belakang
 
-> Infak melalui kotak amal merupakan amanah jamaah yang harus dikelola secara tepat dan terbuka. Data SIMAS Kementerian Agama mencatat 317.461 masjid di Indonesia per 28 Agustus 2026. Namun, pencatatan keuangan masjid masih banyak dilakukan secara manual dengan dokumentasi yang belum tertata (Izwandi dkk., 2026). Dalam wawancara kami, pengurus masjid juga mengakui bahwa kesalahan input dan angka kadang terjadi.
+> Infak melalui kotak amal merupakan amanah jemaah yang harus dikelola secara tepat dan terbuka. Data SIMAS Kementerian Agama mencatat 317.461 masjid di Indonesia per 28 Agustus 2026. Namun, pencatatan keuangan masjid masih banyak dilakukan secara manual dengan dokumentasi yang belum tertata (Izwandi dkk., 2026). Dalam wawancara kami, pengurus masjid juga mengakui bahwa kesalahan input dan angka kadang terjadi.
 >
 > Selain itu, kotak amal rawan dicuri. Pada Maret 2026, polisi di Mamuju mengungkap 24 aksi pencurian kotak amal di 21 masjid dengan kerugian sekitar Rp10 juta (RRI, 2026). Kotak amal biasa tidak mencatat uang yang masuk dan tidak memberi peringatan saat diganggu. Karena itu, dibutuhkan kotak amal yang dapat menghitung, mencatat, dan membantu mengamankan infak sejak uang dimasukkan.
 

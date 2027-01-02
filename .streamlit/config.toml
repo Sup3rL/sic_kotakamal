@@ -13,3 +13,7 @@ toolbarMode = "minimal"
 
 [browser]
 gatherUsageStats = false
+
+[server]
+# banner & footer disajikan dari folder static/ (disimpan cache browser) supaya dashboard ringan di HP
+enableStaticServing = true

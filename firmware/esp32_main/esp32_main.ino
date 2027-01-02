@@ -15,12 +15,16 @@
  * coin drops straight into the coin storage. No photo, no tray. The amount goes to server.py (POST /coin)
  * and to the LCD. A second VL53L0X measures how full the coin storage is.
  * The LCD works without Wi-Fi too: then it shows the steps and "Terima kasih!" without an amount.
- * The MPU6050 is read the whole time (50 Hz) and summarised once per second. The 10 features are
- * posted over Wi-Fi to server.py for Random Forest inference, and the buzzer + LCD react to the
- * predicted motion class (Normal / Diguncang / Diangkat / Terguling). The server reply also carriesv
- * a buzzer command from the dashboard's Panel Pengurus: "stop" clears the current alarm (it rings
- * again only if the box keeps moving), "mute" keeps the buzzer silent while the dashboard has it
- * switched off. The fullness (%) of both storages rides along in the same POST. Type "f" to print those rows
+ * The MPU6050 is read the whole time (50 Hz) and summarised once per second. The Random Forest of
+ * ai/mpu6050 runs ON this ESP32 (mpu_model.h, made by ai/mpu6050/ekspor_esp32.py), so the buzzer + LCD
+ * react to the motion class (Normal / Diguncang / Diangkat / Terguling) even without Wi-Fi or server.
+ * Each second the 10 features + the class go to server.py (POST /mpu/predict) for the dashboard and the
+ * alarm notifications. The server reply carries a buzzer command from the dashboard's Panel Pengurus:
+ * "stop" clears the current alarm (it rings again only if the box keeps moving), "mute" keeps the
+ * buzzer silent while the dashboard has it switched off. The fullness (%) of both storages rides along
+ * in the same POST.
+ * All traffic to server.py runs in one background task over one connection that stays open: plain HTTP
+ * to a laptop, or HTTPS to an online server (see wifi_setup.h). loop() never waits for the network. Type "f" to print those rows
  * as "[FEAT] {...}" and "r" for raw samples when recording the Stage 3 dataset.
  *
  * Board: "ESP32 Dev Module" (or "DOIT ESP32 DEVKIT V1"). NOT "AI Thinker ESP32-CAM".
@@ -58,7 +62,7 @@
  *   w = open the Wi-Fi setup page (or hold the BOOT button 3 s)      x = forget the saved Wi-Fi
  *   u = mains power state + measured 5V rail
  *   a number (e.g. 150) = move the tray servo there.
- * record.py turns f and r on by itself (close the Serial Monitor first). While f or r is on, HTTP
+ * record.py turns f and r on by itself (close the Serial Monitor first). While f or r is on, LCD
  * polling and MPU inference are paused so dataset capture stays isolated from network work.
  */
 
@@ -78,12 +82,18 @@
 #define PORTAL_NAME   "KotakAmal-Utama"      // max 16 characters: also shown on the LCD
 #define PORTAL_BUTTON 0                      // BOOT button on the DevKit: hold 3 s
 #include "wifi_setup.h"
+#include "mpu_model.h"                        // Random Forest of ai/mpu6050 (re-export after retraining)
 // Enum types must be declared before Arduino generates function prototypes.
 enum State { IDLE, COLLECTING, CAPTURING, CLOSING, DUMPING, RETURNING };
 enum MpuAlarm { ALARM_NONE, ALARM_SHAKE, ALARM_LIFT, ALARM_TIP };
 struct Coin { int pulses; long value; const char* name; };
 struct CoinRec { int pulses; unsigned long wMin, wMax, gapMax; };   // one coin + its pulse timing (ms)
 struct CoinEvent { uint32_t id; int pulses; long value; };
+struct MpuFeatureRow {                       // one second of motion, sent to server.py by netTask()
+  float f[MPU_N_FITUR];                      // same order as FEATURES in ai/mpu6050/train.py
+  int8_t kelas;                              // index in MPU_KELAS, predicted on the ESP32
+  float yakin;                               // confidence 0..1
+};
 const int VAULT_N = 3;                       // median of the last 3 readings
 struct Vault {                               // one storage compartment with its own VL53L0X
   const char* name;
@@ -158,7 +168,8 @@ const unsigned long POWER_OK_MS    = 1000;  // must stay good this long before m
 const unsigned long POWER_READY_MS = 8000;  // then give the ESP32-CAM time to boot and join Wi-Fi
 const float MPU_CONF_MIN = 0.65f;           // minimum AI confidence to trigger alarm
 const uint8_t MPU_CONFIRM_COUNT = 2;        // consecutive windows needed to confirm/clear alarm
-const unsigned long ALARM_STALE_MS = 10000; // silence alarm if server stops responding
+const unsigned long ALARM_STALE_MS = 10000; // no motion reading this long (MPU lost, recording): alarm off
+const unsigned long SERVER_STALE_MS = 15000;// no reply from server.py this long: dashboard "mute" no longer applies
 
 Servo tray, slotServo;
 // Both sensors wake up at 0x29 and are moved to these addresses at boot.
@@ -273,6 +284,8 @@ uint8_t alertStreak = 0, normalStreak = 0;
 bool buzzerOn = false;
 unsigned long buzzerTestUntil = 0;
 volatile bool buzzerMuted = false;   // buzzer switched off on the dashboard (server reply "buzzer":"mute")
+volatile unsigned long lastServerReplyMs = 0;   // last reply of server.py to an MPU row
+volatile bool stopPending = false;   // dashboard said "stop": loop() resets the streaks
 
 void setBuzzerRaw(bool on) {
   if (buzzerOn == on) return;
@@ -331,14 +344,14 @@ String parseBuzzerCommand(const String& json) {
   return json.substring(q1 + 1, q2);
 }
 
-// Runs after updateMpuAlarmFromPrediction() for the same reply.
+// Runs in the network task for every reply of server.py to an MPU row.
 void applyBuzzerCommand(const String& cmd) {
+  lastServerReplyMs = millis();
   if (cmd == "stop") {
-    alertStreak = 0;            // needs MPU_CONFIRM_COUNT new alerts before it rings again
-    normalStreak = 0;
     portENTER_CRITICAL(&mpuMux);
-    activeAlarm = ALARM_NONE;
+    activeAlarm = ALARM_NONE;   // silent at once
     portEXIT_CRITICAL(&mpuMux);
+    stopPending = true;         // loop() resets the streaks: MPU_CONFIRM_COUNT new alerts before it rings again
     Serial.println("[BUZZER] alarm dihentikan dari dashboard");
   }
   bool mute = (cmd == "mute");
@@ -348,13 +361,20 @@ void applyBuzzerCommand(const String& cmd) {
   }
 }
 
+// Runs in loop() once per second with the ESP32's own prediction (mpuPredict).
 void updateMpuAlarmFromPrediction(const String& label, float conf) {
   MpuAlarm mapped = ALARM_NONE;
   if (label == "Diguncang") mapped = ALARM_SHAKE;
   else if (label == "Diangkat") mapped = ALARM_LIFT;
   else if (label == "Terguling") mapped = ALARM_TIP;
 
-  MpuAlarm nextAlarm = getActiveAlarm();
+  bool stop = stopPending;      // "stop" from the dashboard since the last window
+  if (stop) {
+    stopPending = false;
+    alertStreak = 0;
+    normalStreak = 0;
+  }
+  MpuAlarm nextAlarm = stop ? ALARM_NONE : getActiveAlarm();
   if (mapped == ALARM_NONE) {
     alertStreak = 0;
     if (normalStreak < 255) normalStreak++;
@@ -386,7 +406,7 @@ void buzzerTick() {
   if (activeAlarm != ALARM_NONE && stale) {
     activeAlarm = ALARM_NONE;
   }
-  if (stale) buzzerMuted = false;   // no server -> no dashboard control; never stay muted offline
+  if (nowMs - lastServerReplyMs > SERVER_STALE_MS) buzzerMuted = false;   // no server -> no dashboard control; never stay muted offline
   MpuAlarm a = activeAlarm;
   bool muted = buzzerMuted;
   portEXIT_CRITICAL(&mpuMux);
@@ -572,17 +592,15 @@ struct Window {
 unsigned long lastSample = 0, lastWindow = 0;
 int mpuFails = 0;                           // failed reads in a row
 
-struct MpuFeatureRow {
-  float mean[3];
-  float sd[3];
-  float accMax, accMin, gyroMax, gyroMean;
-};
 QueueHandle_t mpuFeatureQueue = nullptr;
 
-void queueMpuFeatures(const float mean[3], const float sd[3], bool servo) {
-  if (!mpuFeatureQueue || WiFi.status() != WL_CONNECTED || servo || featSerial || rawSerial) return;
-  MpuFeatureRow row = {{mean[0], mean[1], mean[2]}, {sd[0], sd[1], sd[2]},
-                       win.accMax, win.accMin, win.gyroMax, win.gyroSum / win.n};
+// Hands one second of motion to the network task (dashboard + notifications on server.py).
+void queueMpuFeatures(const float f[MPU_N_FITUR], int kelas, float yakin) {
+  if (!mpuFeatureQueue || WiFi.status() != WL_CONNECTED) return;
+  MpuFeatureRow row;
+  for (int i = 0; i < MPU_N_FITUR; i++) row.f[i] = f[i];
+  row.kelas = (int8_t)kelas;
+  row.yakin = yakin;
   if (xQueueSend(mpuFeatureQueue, &row, 0) != pdTRUE) {
     // Keep the newest one-second window if a slow/unavailable server fills the tiny queue.
     MpuFeatureRow discarded;
@@ -621,7 +639,15 @@ void motionWindow() {
     sd[i] = sqrtf(max(0.0f, win.sq[i] / win.n - mean[i] * mean[i]));
   }
   bool servo = millis() < servoBusyUntil;   // our own servo shook the box: not real data
-  queueMpuFeatures(mean, sd, servo);
+  int kelas = -1;
+  float yakin = 0;
+  if (!servo && !featSerial && !rawSerial) {
+    float f[MPU_N_FITUR] = {mean[0], mean[1], mean[2], sd[0], sd[1], sd[2],
+                            win.accMax, win.accMin, win.gyroMax, win.gyroSum / win.n};
+    kelas = mpuPredict(f, &yakin);          // the Random Forest, on this ESP32 (about 1 ms)
+    updateMpuAlarmFromPrediction(MPU_KELAS[kelas], yakin);
+    queueMpuFeatures(f, kelas, yakin);
+  }
   if (featSerial) {
     Serial.printf("[FEAT] {\"mean_x\":%.5f,\"mean_y\":%.5f,\"mean_z\":%.5f,\"std_x\":%.5f,\"std_y\":%.5f,\"std_z\":%.5f,"
                   "\"acc_max\":%.5f,\"acc_min\":%.5f,\"gyro_max\":%.3f,\"gyro_mean\":%.3f,\"servo\":%s}\n",
@@ -631,8 +657,9 @@ void motionWindow() {
   if (mpuLive) {
     float len = sqrtf(mean[0] * mean[0] + mean[1] * mean[1] + mean[2] * mean[2]);
     float tilt = acosf(constrain(mean[2] / max(len, 0.01f), -1.0f, 1.0f)) * 57.3f;
-    Serial.printf("[MPU]    tilt %.0f deg, shake (acc max) %.2f g, rotation max %.0f deg/s%s\n",
-                  tilt, win.accMax, win.gyroMax, servo ? " (servo moving)" : "");
+    Serial.printf("[MPU]    tilt %.0f deg, shake (acc max) %.2f g, rotation max %.0f deg/s%s | AI: %s %.0f%%\n",
+                  tilt, win.accMax, win.gyroMax, servo ? " (servo moving)" : "",
+                  kelas < 0 ? "-" : MPU_KELAS[kelas], yakin * 100);
   }
   win = Window();
 }
@@ -794,85 +821,13 @@ void showThanks(const String& status, long total) {
 }
 
 // ---------- Wi-Fi + AI result (server.py GET /lcd -> "seq;status;total;..."; the 4th field is not used here) ----------
-const unsigned long RESULT_TIMEOUT_MS = 15000;  // camera upload + AI; after this just say thank you
+// Camera upload + AI; after this just say thank you. An online server (HTTPS) needs longer: each
+// board opens an encrypted connection and the free server may be slower than a laptop.
+unsigned long resultTimeoutMs() { return serverIsHttps() ? 30000 : 15000; }
 long lastSeq = -1;
 unsigned long resultDeadline = 0, nextPoll = 0, nextSync = 0;
+unsigned long cycleStartedAt = 0;             // start of the current donation (see serverTick)
 
-bool fetchLcd(long& seq, String& status, long& total) {
-  if (WiFi.status() != WL_CONNECTED) return false;
-  HTTPClient http;
-  http.setConnectTimeout(700);
-  http.setTimeout(1000);
-  http.begin(String(serverUrl) + "/lcd");
-  bool ok = false;
-  if (http.GET() == 200) {
-    String b = http.getString();
-    int a = b.indexOf(';'), c = b.indexOf(';', a + 1), d = b.indexOf(';', c + 1);
-    if (a > 0 && c > a && d > c) {
-      seq = b.substring(0, a).toInt();
-      status = b.substring(a + 1, c);
-      total = b.substring(c + 1, d).toInt();
-      ok = true;
-    }
-  }
-  http.end();
-  return ok;
-}
-
-void mpuHttpWorker(void* parameter) {
-  MpuFeatureRow row;
-  for (;;) {
-    if (xQueueReceive(mpuFeatureQueue, &row, portMAX_DELAY) != pdTRUE) continue;
-    if (WiFi.status() != WL_CONNECTED) continue;
-
-    String body = "{\"mean_x\":" + String(row.mean[0], 5)
-                + ",\"mean_y\":" + String(row.mean[1], 5)
-                + ",\"mean_z\":" + String(row.mean[2], 5)
-                + ",\"std_x\":" + String(row.sd[0], 5)
-                + ",\"std_y\":" + String(row.sd[1], 5)
-                + ",\"std_z\":" + String(row.sd[2], 5)
-                + ",\"acc_max\":" + String(row.accMax, 5)
-                + ",\"acc_min\":" + String(row.accMin, 5)
-                + ",\"gyro_max\":" + String(row.gyroMax, 3)
-                + ",\"gyro_mean\":" + String(row.gyroMean, 3)
-                + ",\"isi_brankas\":" + String(noteVault.pct)   // -1 = not measured yet
-                + ",\"isi_koin\":" + String(coinVault.pct) + "}";
-
-    HTTPClient http;
-    http.setConnectTimeout(700);
-    http.setTimeout(1500);
-    http.begin(String(serverUrl) + "/mpu/predict");
-    http.addHeader("Content-Type", "application/json");
-    int code = http.POST(body);
-    if (code == 200) {
-      String result = http.getString();
-      Serial.printf("[AI MPU] %s\n", result.c_str());
-      String label;
-      float conf = 0.0f;
-      if (parseMpuResponse(result, label, conf)) {
-        updateMpuAlarmFromPrediction(label, conf);
-        applyBuzzerCommand(parseBuzzerCommand(result));
-      }
-    } else {
-      Serial.printf("[AI MPU] HTTP %d\n", code);
-    }
-    http.end();
-  }
-}
-
-void startMpuHttpWorker() {
-  mpuFeatureQueue = xQueueCreate(2, sizeof(MpuFeatureRow));
-  if (!mpuFeatureQueue) {
-    Serial.println("[AI MPU] gagal membuat antrean HTTP");
-    return;
-  }
-  BaseType_t started = xTaskCreate(mpuHttpWorker, "mpuHttp", 8192, nullptr, 1, nullptr);
-  if (started != pdPASS) {
-    vQueueDelete(mpuFeatureQueue);
-    mpuFeatureQueue = nullptr;
-    Serial.println("[AI MPU] gagal menjalankan worker HTTP");
-  }
-}
 
 // ---------- Coins: LCD + POST /coin ----------
 // A coin stays in the queue until server.py confirms it, so coins inserted while Wi-Fi or the server is
@@ -881,37 +836,183 @@ void startMpuHttpWorker() {
 QueueHandle_t coinQueue = nullptr;
 uint32_t bootId = 0;
 
-void coinHttpWorker(void* parameter) {
-  CoinEvent e;
-  for (;;) {
-    if (xQueuePeek(coinQueue, &e, portMAX_DELAY) != pdTRUE) continue;
-    if (WiFi.status() != WL_CONNECTED) { vTaskDelay(pdMS_TO_TICKS(1000)); continue; }
-    String body = "{\"id\":\"" + String(bootId, HEX) + "-" + String(e.id)
-                + "\",\"pulsa\":" + String(e.pulses) + ",\"nominal\":" + String(e.value) + "}";
-    HTTPClient http;
-    http.setConnectTimeout(1000);
-    http.setTimeout(2000);
-    http.begin(String(serverUrl) + "/coin");
-    http.addHeader("Content-Type", "application/json");
-    int code = http.POST(body);
-    http.end();
-    if (code == 200 || code == 400) {        // 400 = the server will never accept it: don't block the rest
-      xQueueReceive(coinQueue, &e, 0);
-      Serial.printf("[COIN]   #%lu %s\n", (unsigned long)e.id, code == 200 ? "saved by server.py" : "REJECTED by server.py");
-    } else {
-      Serial.printf("[COIN]   #%lu not sent (HTTP %d), trying again\n", (unsigned long)e.id, code);
-      vTaskDelay(pdMS_TO_TICKS(3000));
-    }
-  }
-}
 
 void coinBegin() {
   pinMode(PIN_COIN, INPUT_PULLUP);           // NO and NC alike: the CH-926 output only pulls to GND
   bootId = esp_random();
-  coinQueue = xQueueCreate(64, sizeof(CoinEvent));
-  if (!coinQueue || xTaskCreate(coinHttpWorker, "coinHttp", 8192, nullptr, 1, nullptr) != pdPASS)
-    Serial.println("[COIN]   gagal menjalankan worker HTTP");
+  coinQueue = xQueueCreate(64, sizeof(CoinEvent));   // sent by netTask()
+  if (!coinQueue) Serial.println("[COIN]   gagal membuat antrean koin");
   attachInterrupt(digitalPinToInterrupt(PIN_COIN), onCoin, CHANGE);
+}
+
+// ---------- Network: one background task, one connection that stays open ----------
+// Every request to server.py goes through netTask(), one after the other: the LCD result first (a donor
+// is looking at the screen), then coins (money must never be lost), then the newest MPU row.
+// They share ONE connection that stays open between requests. For HTTPS (online server) opening a
+// connection costs the ESP32 1-3 s and about 40 KB of RAM, so it is done once and reused; a broken
+// connection is simply opened again on the next request. loop() never waits for the network, so a
+// slow server can not pause the 50 Hz MPU sampling, the servos or the LCD.
+WiFiClient netPlain;                          // http://  (laptop)
+WiFiClientSecure netTls;                      // https:// (online server)
+HTTPClient netHttp;
+bool netTlsReady = false;
+
+void netClose() {
+  netPlain.stop();
+  netTls.stop();
+}
+
+// One request to server.py. body empty = GET. Returns the HTTP code (negative = no connection).
+int netRequest(const char* path, const String& body, String& reply) {
+  bool tls = serverIsHttps();
+  if (tls && !netTlsReady) { serverTlsSetup(netTls); netTlsReady = true; }
+  WiFiClient& client = tls ? (WiFiClient&)netTls : netPlain;
+  netHttp.setReuse(true);
+  netHttp.setConnectTimeout(tls ? 8000 : 1500);
+  netHttp.setTimeout(tls ? 8000 : 2500);
+  reply = "";
+  if (!netHttp.begin(client, String(serverUrl) + path)) return -1;
+  int code;
+  if (body.length()) {
+    netHttp.addHeader("Content-Type", "application/json");
+    code = netHttp.POST(body);
+  } else {
+    code = netHttp.GET();
+  }
+  if (code > 0) reply = netHttp.getString();   // always read it all, so the connection can be reused
+  netHttp.end();                               // keeps the connection open when the server allows it
+  if (code <= 0) client.stop();                // broken: the next request opens a new one
+  return code;
+}
+
+// LCD result (GET /lcd -> "seq;status;total;..."; the 4th field is not used here). loop() asks with
+// lcdAsk() and picks the answer up with lcdTake(); it never waits.
+portMUX_TYPE netMux = portMUX_INITIALIZER_UNLOCKED;
+volatile bool lcdWanted = false, lcdDone = false;
+unsigned long lcdAskedAt = 0;
+struct LcdReply { bool ok; long seq, total; char status[12]; unsigned long askedAt; } lcdReply;
+
+void lcdAsk() {                                // ignored while the previous question is still open
+  portENTER_CRITICAL(&netMux);
+  if (!lcdWanted && !lcdDone) {
+    lcdWanted = true;
+    lcdAskedAt = millis();
+  }
+  portEXIT_CRITICAL(&netMux);
+}
+
+bool lcdTake(bool& ok, long& seq, String& status, long& total, unsigned long& askedAt) {
+  LcdReply r;
+  portENTER_CRITICAL(&netMux);
+  bool done = lcdDone;
+  if (done) { r = lcdReply; lcdDone = false; }
+  portEXIT_CRITICAL(&netMux);
+  if (!done) return false;
+  ok = r.ok; seq = r.seq; total = r.total; askedAt = r.askedAt;
+  status = r.status;
+  return true;
+}
+
+void lcdAnswer(bool ok, long seq, const String& status, long total) {   // netTask()
+  LcdReply r = {ok, seq, total, "", 0};
+  strlcpy(r.status, status.c_str(), sizeof(r.status));
+  portENTER_CRITICAL(&netMux);
+  r.askedAt = lcdAskedAt;
+  lcdReply = r;
+  lcdWanted = false;
+  lcdDone = true;
+  portEXIT_CRITICAL(&netMux);
+}
+
+void netFetchLcd() {
+  String b;
+  long seq = 0, total = 0;
+  String status;
+  bool ok = false;
+  if (netRequest("/lcd", "", b) == 200) {
+    int a = b.indexOf(';'), c = b.indexOf(';', a + 1), d = b.indexOf(';', c + 1);
+    if (a > 0 && c > a && d > c) {
+      seq = b.substring(0, a).toInt();
+      status = b.substring(a + 1, c);
+      total = b.substring(c + 1, d).toInt();
+      ok = true;
+    }
+  }
+  lcdAnswer(ok, seq, status, total);
+}
+
+// A coin stays in coinQueue until server.py confirms it (see coinBegin). Returns false if it must wait.
+bool netSendCoin(const CoinEvent& e) {
+  String body = "{\"id\":\"" + String(bootId, HEX) + "-" + String(e.id)
+              + "\",\"pulsa\":" + String(e.pulses) + ",\"nominal\":" + String(e.value) + "}";
+  String reply;
+  int code = netRequest("/coin", body, reply);
+  if (code == 200 || code == 400) {          // 400 = the server will never accept it: don't block the rest
+    Serial.printf("[COIN]   #%lu %s\n", (unsigned long)e.id, code == 200 ? "saved by server.py" : "REJECTED by server.py");
+    return true;
+  }
+  Serial.printf("[COIN]   #%lu not sent (HTTP %d), trying again\n", (unsigned long)e.id, code);
+  return false;
+}
+
+void netSendMpu(const MpuFeatureRow& row) {
+  static int lastCode = 200;
+  static const char* const NAMA[MPU_N_FITUR] = {"mean_x", "mean_y", "mean_z", "std_x", "std_y", "std_z",
+                                                "acc_max", "acc_min", "gyro_max", "gyro_mean"};
+  String body = "{";
+  for (int i = 0; i < MPU_N_FITUR; i++)
+    body += "\"" + String(NAMA[i]) + "\":" + String(row.f[i], i >= 8 ? 3 : 5) + ",";
+  body += "\"label\":\"" + String(MPU_KELAS[row.kelas]) + "\",\"confidence\":" + String(row.yakin, 3)
+        + ",\"isi_brankas\":" + String(noteVault.pct)   // -1 = not measured yet
+        + ",\"isi_koin\":" + String(coinVault.pct) + "}";
+  String reply;
+  int code = netRequest("/mpu/predict", body, reply);
+  if (code == 200) applyBuzzerCommand(parseBuzzerCommand(reply));
+  if (code != lastCode) {                      // only changes: no line every second
+    if (code == 200) Serial.println("[NET]    server.py answers again");
+    else Serial.printf("[NET]    server.py: HTTP %d on /mpu/predict (%s)%s\n", code, serverUrl,
+                       code < 0 ? ", no connection: server address right? type w" : "");
+    lastCode = code;
+  }
+}
+
+void netTask(void* parameter) {
+  String lastServer;
+  unsigned long coinRetryAt = 0;
+  for (;;) {
+    bool online = WiFi.status() == WL_CONNECTED && serverUrl[0];
+    if (!online) {
+      netClose();
+      if (lcdWanted) lcdAnswer(false, 0, "", 0);   // answer at once, so loop() is not left waiting
+      vTaskDelay(pdMS_TO_TICKS(500));
+      continue;
+    }
+    if (lastServer != serverUrl) {             // address changed on the phone page: new connection
+      netClose();
+      lastServer = serverUrl;
+      Serial.printf("[NET]    server %s (%s)\n", serverUrl, serverIsHttps() ? "HTTPS" : "HTTP, same Wi-Fi");
+    }
+    if (lcdWanted) { netFetchLcd(); continue; }
+    CoinEvent e;
+    if ((long)(millis() - coinRetryAt) >= 0 && xQueuePeek(coinQueue, &e, 0) == pdTRUE) {
+      if (netSendCoin(e)) xQueueReceive(coinQueue, &e, 0);
+      else coinRetryAt = millis() + 3000;
+      continue;
+    }
+    MpuFeatureRow row;                         // waits up to 100 ms, so this loop never spins
+    if (xQueueReceive(mpuFeatureQueue, &row, pdMS_TO_TICKS(100)) == pdTRUE) netSendMpu(row);
+  }
+}
+
+// After coinBegin() (needs coinQueue).
+void netBegin() {
+  mpuFeatureQueue = xQueueCreate(2, sizeof(MpuFeatureRow));
+  // 16 KB stack: an HTTPS handshake needs more than plain HTTP
+  if (!mpuFeatureQueue || !coinQueue || xTaskCreate(netTask, "net", 16384, nullptr, 1, nullptr) != pdPASS) {
+    Serial.println("[NET]    gagal menjalankan tugas jaringan: dashboard tidak menerima data (alarm tetap jalan)");
+    if (mpuFeatureQueue) vQueueDelete(mpuFeatureQueue);
+    mpuFeatureQueue = nullptr;
+  }
 }
 
 // ---------- Coin test (k) ----------
@@ -1027,6 +1128,7 @@ void startCycle(const char* why) {
   setMosfet(true);                          // step 2: LED on
   lcdShow("Uang terdeteksi", "Mohon tunggu...", 0);
   lastActivity = millis();
+  cycleStartedAt = millis();
   setState(COLLECTING);
 }
 
@@ -1111,7 +1213,7 @@ void donationFlow() {
         triggerCamera();                    // step 4: photo
         lcdShow("Menghitung...", "Mohon tunggu", 0);
         waitResult = WiFi.status() == WL_CONNECTED;   // step 9 waits for the AI only with Wi-Fi
-        resultDeadline = millis() + RESULT_TIMEOUT_MS;
+        resultDeadline = millis() + resultTimeoutMs();
         setState(CAPTURING);
       }
       break;
@@ -1153,8 +1255,8 @@ void donationFlow() {
   }
 }
 
-// Step 9: once the tray is back (IDLE), ask the server for the AI result. Only while IDLE, so the
-// short HTTP call never delays the servo. The IR still counts by interrupt meanwhile.
+// Step 9: once the tray is back (IDLE), ask the server for the AI result. The network task fetches it
+// (lcdAsk / lcdTake), so this never waits. The IR still counts by interrupt meanwhile.
 void serverTick() {
   static bool wasConnected = false;
   bool conn = WiFi.status() == WL_CONNECTED;
@@ -1164,24 +1266,31 @@ void serverTick() {
   }
   if (state != IDLE) return;
 
-  // Recording a dataset (record.py turned f/r on): no LCD HTTP polling; a blocking call here would
-  // pause the 50 Hz MPU sampling. MPU inference normally uses its own background HTTP worker.
+  // Recording a dataset (record.py turned f/r on): no LCD polling, so capture stays isolated.
   bool recording = featSerial || rawSerial;
 
-  long seq, total;
+  bool ok = false;
+  long seq = 0, total = 0;
   String st;
+  unsigned long askedAt = 0;
+  bool got = lcdTake(ok, seq, st, total, askedAt) && ok;
+  // An answer to a question asked before this donation started may already carry its result: if it
+  // became the baseline, the new result would look old. Ask again instead.
+  if (got && (long)(askedAt - cycleStartedAt) < 0) got = false;
+
   if (waitResult) {
     if (!recording && millis() >= nextPoll) {
       nextPoll = millis() + 700;
-      if (fetchLcd(seq, st, total) && seq != lastSeq) {
-        bool known = lastSeq >= 0;          // without a baseline we can't tell old from new
-        lastSeq = seq;
-        if (known) {
-          waitResult = false;
-          Serial.printf("[AI]     status=%s total=%s\n", st.c_str(), rupiah(total).c_str());
-          showThanks(st, total);
-          return;
-        }
+      lcdAsk();
+    }
+    if (got && seq != lastSeq) {
+      bool known = lastSeq >= 0;            // without a baseline we can't tell old from new
+      lastSeq = seq;
+      if (known) {
+        waitResult = false;
+        Serial.printf("[AI]     status=%s total=%s\n", st.c_str(), rupiah(total).c_str());
+        showThanks(st, total);
+        return;
       }
     }
     if (millis() >= resultDeadline) {
@@ -1191,9 +1300,10 @@ void serverTick() {
     }
     return;
   }
-  if (conn && !recording && millis() >= nextSync) {   // every 10 s: baseline seq, to tell new results from old
+  if (got) lastSeq = seq;                   // baseline, to tell new results from old
+  if (conn && !recording && millis() >= nextSync) {   // every 10 s
     nextSync = millis() + 10000;
-    if (fetchLcd(seq, st, total)) lastSeq = seq;
+    lcdAsk();
   }
 }
 
@@ -1335,10 +1445,10 @@ void setup() {
   setSlotClosed(false);
   lcdBegin();
   wifiSetupBegin();
-  startMpuHttpWorker();
   coinBegin();
+  netBegin();
 
-  Serial.println("\nKotak Amal Cerdas - HTTP AI (money photo + MPU features -> server.py)");
+  Serial.println("\nKotak Amal Cerdas - motion AI on this ESP32, money AI on server.py (HTTP or HTTPS)");
   selfCheck(true);
   takeIrHit();                              // forget anything seen while booting
   stateAt = millis();

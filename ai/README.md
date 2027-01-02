@@ -121,8 +121,9 @@ Header dibuat otomatis oleh `train.py`, atau dengan perintah ini:
 ai\.venv\Scripts\python ai\mpu6050\ekspor_esp32.py
 ```
 
-**Header ini belum dipakai.** `esp32_main.ino` belum memuat `mpu_model.h`, jadi gerakan masih ditebak di laptop dan alarm
-masih membutuhkan Wi-Fi serta `server.py` yang menyala.
+`esp32_main.ino` memuat `mpu_model.h` dan menebak gerakan sendiri setiap detik, jadi buzzer tetap berbunyi walaupun
+Wi-Fi atau `server.py` mati. Hasilnya tetap dikirim ke `server.py` untuk dashboard dan notifikasi. Setelah model dilatih
+ulang, buat ulang header ini lalu unggah ulang firmware ESP32 main.
 
 ## 3. Chatbot
 
@@ -130,7 +131,7 @@ masih membutuhkan Wi-Fi serta `server.py` yang menyala.
 memilih maksud pertanyaan dan periodenya. Angkanya dihitung Python dari catatan kotak. Yang dikirim ke Gemini hanya teks
 pertanyaan, bukan data infak atau foto.
 
-Chatbot **belum dipasang di dashboard**. Cara memakai dan memasangnya ada di [ASISTEN.md](../docs/ASISTEN.md) dan
+Chatbot sudah dipasang di dashboard pengurus: tombol bulat di pojok kanan bawah membuka halaman Tanya. Cara memakainya ada di [ASISTEN.md](../docs/ASISTEN.md) dan
 [chatbot.md](../docs/chatbot.md).
 
 ## Menjalankan semuanya

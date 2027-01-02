@@ -6,7 +6,7 @@ Dokumen ini merangkum tahapan **Split → Train/Test → Modeling → Evaluation
 - **Script inferensi:** [ai/mpu6050/predict.py](../ai/mpu6050/predict.py) & [server.py](../server.py)
 - **Artefak model:** [ai/mpu6050/models/mpu6050_rf.joblib](../ai/mpu6050/models/mpu6050_rf.joblib)
 - **Laporan JSON mentah:** [ai/mpu6050/models/mpu6050_rf_evaluation.json](../ai/mpu6050/models/mpu6050_rf_evaluation.json)
-- **Versi C untuk ESP32:** [firmware/esp32_main/mpu_model.h](../firmware/esp32_main/mpu_model.h), dibuat oleh [ekspor_esp32.py](../ai/mpu6050/ekspor_esp32.py) (belum dipakai firmware)
+- **Versi C untuk ESP32:** [firmware/esp32_main/mpu_model.h](../firmware/esp32_main/mpu_model.h), dibuat oleh [ekspor_esp32.py](../ai/mpu6050/ekspor_esp32.py) (dipakai `esp32_main.ino`: model berjalan di ESP32)
 - **Waktu pelatihan tercatat:** `2027-01-01T07:31:53Z` (`scikit-learn` v1.9.0)
 
 > **Yang berubah dari model 28 November 2026:** jumlah pohon turun dari 500 menjadi 50 dan kedalamannya dibatasi 10, supaya model muat di ESP32. Ukuran file turun dari 5,6 MB menjadi 0,5 MB. Akurasinya hampir sama, dari 89,78% menjadi 89,62%. Datanya tidak berubah. Laporan Stage 3 (`.docx`/`.pdf`) dan gambar `gambar/mpu6050_*.png` masih memakai angka model lama.
@@ -150,8 +150,8 @@ Baris = label aktual, Kolom = label prediksi:
 
 ### Keterbatasan Model
 - **Satu operator & lokasi terkontrol:** seluruh 12 sesi direkam oleh satu orang di satu tempat; model perlu diuji ulang dengan operator berbeda di kondisi kotak terpasang nyata.
-- **Alarm bergantung pada server:** selama `mpu_model.h` belum dipakai, alarm tidak bekerja jika Wi-Fi atau `server.py` mati.
-- **Penanganan getaran servo:** saat inferensi live di `esp32_main.ino`, pengiriman fitur ke `/mpu/predict` dilewati selama `millis() < servoBusyUntil` agar getaran motor servo tidak memicu prediksi `Diguncang`.
+- **Alarm tidak lagi bergantung pada server:** `esp32_main.ino` menjalankan `mpu_model.h` sendiri, jadi alarm tetap bekerja walaupun Wi-Fi atau `server.py` mati. Hasil tebakan ESP32 sama persis dengan model Python pada seluruh 636 baris data.
+- **Penanganan getaran servo:** `esp32_main.ino` tidak menebak dan tidak mengirim fitur selama `millis() < servoBusyUntil`, agar getaran motor servo tidak memicu prediksi `Diguncang`.
 
 ### Checklist Kesesuaian Guideline Stage 3
 - **Sudah sesuai pada tahap pemodelan:** dataset sensor real CSV berlabel (636 baris ≥ 150, 4 kelas ≥ 3), alur lengkap `Collect → Clean → Label → Split → Train/Test → Modeling → Evaluation`, algoritma `scikit-learn`, metrik **Accuracy**, **Precision**, **Recall/F1**, dan **Confusion Matrix**, contoh dataset, logika program, serta insight model.
