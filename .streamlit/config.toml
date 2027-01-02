@@ -17,3 +17,5 @@ gatherUsageStats = false
 [server]
 # banner & footer disajikan dari folder static/ (disimpan cache browser) supaya dashboard ringan di HP
 enableStaticServing = true
+# foto bukti dari kamera HP biasanya 2-8 MB; dashboard mengecilkannya lagi ke JPEG 1600 px sebelum disimpan
+maxUploadSize = 10

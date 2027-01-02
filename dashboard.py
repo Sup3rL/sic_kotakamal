@@ -869,7 +869,7 @@ def kelola_bukti(df: pd.DataFrame, ada_perubahan: bool):
         pilihan = bukti.JENIS_BUKTI + [bukti.TIDAK_ADA]
         awal = pilihan.index(r["bukti_jenis"]) if r["bukti_jenis"] in pilihan else (len(pilihan) - 1 if r["alasan"] else 0)
         jenis = st.radio("Jenis bukti", pilihan, index=awal, key=f"bj_{r['id']}_{versi}")
-        foto, privat, alasan = None, False, ""
+        foto, alasan = None, ""
         if jenis == bukti.TIDAK_ADA:
             alasan = st.text_input("Alasan tidak ada bukti (dilihat jemaah)", value=r["alasan"], max_chars=120,
                                    placeholder="mis. ongkos parkir, tidak ada nota", key=f"ba_{r['id']}_{versi}")
@@ -878,20 +878,18 @@ def kelola_bukti(df: pd.DataFrame, ada_perubahan: bool):
                                       type=["jpg", "jpeg", "png", "webp"], key=f"bf_{r['id']}_{versi}",
                                       help="Di HP, tombol ini bisa langsung membuka kamera.")
             foto = berkas.getvalue() if berkas else None
-            st.caption("Foto serah terima cukup tangan dan amplop atau barangnya, tanpa wajah.")
-            privat = st.checkbox("Hanya untuk pengurus", value=bool(r["bukti_privat"]), key=f"bp_{r['id']}_{versi}",
-                                 help="Centang kalau foto memuat data pribadi, mis. kwitansi berisi nama atau nomor HP "
-                                      "penerima. Jemaah hanya melihat tulisan \"disimpan pengurus\".")
+            st.caption(f"Maksimal {st.get_option('server.maxUploadSize')} MB per foto (JPG, PNG, atau WEBP). "
+                       "Buramkan hanya bagian yang pribadi, seperti wajah, nomor HP, atau alamat. "
+                       "Bagian lainnya biarkan terlihat.")
         a, b = st.columns(2)
         if a.button("Simpan bukti", type="primary", width="stretch", key=f"bs_{r['id']}"):
-            salah = simpan_bukti(r["id"], jenis, foto, privat, alasan)
+            salah = simpan_bukti(r["id"], jenis, foto, False, alasan)
             if salah:
                 st.error(salah)
             else:
                 st.session_state["versi_bukti"] = versi + 1
                 st.session_state["versi_pengeluaran"] = st.session_state.get("versi_pengeluaran", 0) + 1
-                st.toast("Bukti tersimpan. Jemaah sudah bisa melihatnya." if jenis != bukti.TIDAK_ADA and not privat
-                         else "Tersimpan.")
+                st.toast("Bukti tersimpan. Jemaah sudah bisa melihatnya." if jenis != bukti.TIDAK_ADA else "Tersimpan.")
                 st.rerun(scope="fragment")
         if bukti.status(r) != "belum" and b.button("Hapus bukti", width="stretch", key=f"bh_{r['id']}"):
             hapus_bukti(r["id"])
