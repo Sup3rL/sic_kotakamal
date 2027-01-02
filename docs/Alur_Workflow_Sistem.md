@@ -94,7 +94,7 @@ Tahap ini hanya dijalankan saat awal pembuatan model atau ketika menambah sesi r
 2. **ESP32 Utama ([firmware/esp32_main/esp32_main.ino](../firmware/esp32_main/esp32_main.ino)):**
    - Mematikan MOSFET LED (`GPIO 18`) dan Buzzer (`GPIO 4`) sebelum pin diset output.
    - Mengarahkan servo nampan (`GPIO 17`) ke `TRAY_FLAT` (`180°`) dan servo penutup lubang (`GPIO 13`) ke `SLOT_OPEN` (`0°`).
-   - Memindai I2C (`SDA 21 / SCL 22`): MPU6050 (`0x68`), VL53L0X uang (`0x30`), VL53L0X koin (`0x31`), dan LCD 16x2 (`0x27`/`0x3F`).
+   - Memindai I2C: MPU6050 (`0x68`) di `SDA 19 / SCL 23`; VL53L0X uang (`0x30`), VL53L0X koin (`0x31`), dan LCD 16x2 (`0x27`/`0x3F`) di `SDA 21 / SCL 22`.
    - Menghubungkan Wi-Fi (setelan dari portal HP, atau `secrets.h`) di latar belakang dan menjalankan task FreeRTOS `mpuHttpWorker` (stack 8192 byte, antrean 2 item).
 3. **ESP32-CAM ([firmware/esp32_cam/esp32_cam.ino](../firmware/esp32_cam/esp32_cam.ino)):**
    - Menginisialisasi sensor kamera (`FRAMESIZE_VGA` 640×480 JPEG), terhubung ke Wi-Fi yang sama, lalu menunggu pulsa `HIGH` di `GPIO 13`.
@@ -170,7 +170,8 @@ Koin tidak difoto dan tidak memakai AI.
 | Buzzer alarm (SFM-27) | ESP32 Utama | `GPIO 4` | Output digital (`BUZZER_ACTIVE_LOW = false`) |
 | Sensor IR FC-51 | ESP32 Utama | `GPIO 5` | `INPUT_PULLUP`, interrupt `FALLING` |
 | Servo penutup lubang | ESP32 Utama | `GPIO 13` | PWM 50 Hz (`SLOT_OPEN = 0`, `SLOT_CLOSE = 14`), catu daya 5V 3A |
-| MPU6050 (`0x68`), VL53L0X uang (`0x30`), VL53L0X koin (`0x31`), LCD 16x2 (`0x27`/`0x3F`) | ESP32 Utama | `SDA 21 / SCL 22` | Satu bus I2C |
+| MPU6050 (`0x68`) | ESP32 Utama | `SDA 19 / SCL 23` | Bus I2C sendiri |
+| VL53L0X uang (`0x30`), VL53L0X koin (`0x31`), LCD 16x2 (`0x27`/`0x3F`) | ESP32 Utama | `SDA 21 / SCL 22` | Satu bus I2C |
 | XSHUT VL53L0X uang / koin | ESP32 Utama | `GPIO 26` / `GPIO 25` | Menyalakan kedua sensor satu per satu saat boot agar alamatnya bisa dibedakan |
 | CH-926 COIN | ESP32 Utama | `GPIO 27` | `INPUT_PULLUP`, interrupt; daya 12V, common GND |
 | Detektor listrik putus | ESP32 Utama | `GPIO 34` | ADC; rel 5V LM2596 #2 lewat pembagi 10k / (10k + 10k), 5V terbaca 3,3V |

@@ -23,8 +23,10 @@
     <text x="572" y="544">GPIO 17</text>
     <text x="572" y="624">GPIO 18</text>
     <text x="572" y="704">GPIO 16</text>
-    <text x="828" y="304" text-anchor="end">GPIO 21 SDA</text>
-    <text x="828" y="344" text-anchor="end">GPIO 22 SCL</text>
+    <text x="828" y="319" text-anchor="end">GPIO 19 SDA</text>
+    <text x="828" y="344" text-anchor="end">GPIO 23 SCL</text>
+    <text x="828" y="429" text-anchor="end">GPIO 21 SDA</text>
+    <text x="828" y="454" text-anchor="end">GPIO 22 SCL</text>
     <text x="828" y="624" text-anchor="end">3V3</text>
     <text x="828" y="664" text-anchor="end">VIN 5V</text>
     <text x="828" y="704" text-anchor="end">GND</text>
@@ -76,17 +78,18 @@
   </g>
 
   <!-- I2C bus -->
-  <line x1="840" y1="300" x2="920" y2="300" stroke="#0891b2" stroke-width="3"/>
-  <line x1="840" y1="340" x2="950" y2="340" stroke="#0e7490" stroke-width="3" stroke-dasharray="2 0"/>
-  <line x1="920" y1="300" x2="920" y2="590" stroke="#0891b2" stroke-width="3"/>
-  <line x1="950" y1="340" x2="950" y2="600" stroke="#0e7490" stroke-width="3"/>
-  <text x="935" y="280" text-anchor="middle" font-size="12" font-weight="bold" fill="#0e7490">Bus I2C</text>
+  <line x1="840" y1="425" x2="920" y2="425" stroke="#0891b2" stroke-width="3"/>
+  <line x1="840" y1="450" x2="950" y2="450" stroke="#0e7490" stroke-width="3" stroke-dasharray="2 0"/>
+  <line x1="920" y1="425" x2="920" y2="535" stroke="#0891b2" stroke-width="3"/>
+  <line x1="950" y1="450" x2="950" y2="560" stroke="#0e7490" stroke-width="3"/>
+  <text x="925" y="285" text-anchor="middle" font-size="12" font-weight="bold" fill="#0e7490">Bus I2C MPU6050</text>
+  <text x="925" y="395" text-anchor="middle" font-size="12" font-weight="bold" fill="#0e7490">Bus I2C VL53 + LCD</text>
   <g font-size="14">
     <rect x="1010" y="290" width="300" height="70" rx="8" fill="#ecfeff" stroke="#0891b2" stroke-width="2"/>
     <text x="1160" y="318" text-anchor="middle" font-weight="bold" fill="#155e75">MPU6050 (0x68)</text>
     <text x="1160" y="340" text-anchor="middle" font-size="12" fill="#155e75">accelerometer + gyroscope, 50 Hz</text>
-    <line x1="920" y1="315" x2="1010" y2="315" stroke="#0891b2" stroke-width="2"/>
-    <line x1="950" y1="340" x2="1010" y2="340" stroke="#0e7490" stroke-width="2"/>
+    <line x1="840" y1="315" x2="1010" y2="315" stroke="#0891b2" stroke-width="2"/>
+    <line x1="840" y1="340" x2="1010" y2="340" stroke="#0e7490" stroke-width="2"/>
     <rect x="1010" y="400" width="300" height="70" rx="8" fill="#ecfeff" stroke="#0891b2" stroke-width="2"/>
     <text x="1160" y="428" text-anchor="middle" font-weight="bold" fill="#155e75">VL53L0X (0x29)</text>
     <text x="1160" y="450" text-anchor="middle" font-size="12" fill="#155e75">jarak → kepenuhan brankas</text>
@@ -98,8 +101,10 @@
     <text x="1160" y="578" text-anchor="middle" font-size="12" fill="#155e75">PERINGATAN!, KOTAK PENUH</text>
     <line x1="920" y1="535" x2="1010" y2="535" stroke="#0891b2" stroke-width="2"/>
     <line x1="950" y1="560" x2="1010" y2="560" stroke="#0e7490" stroke-width="2"/>
-    <text x="965" y="330" font-size="11" fill="#0e7490">SCL</text>
-    <text x="890" y="292" font-size="11" fill="#0891b2">SDA</text>
+    <text x="870" y="356" font-size="11" fill="#0e7490">SCL</text>
+    <text x="870" y="466" font-size="11" fill="#0e7490">SCL</text>
+    <text x="870" y="308" font-size="11" fill="#0891b2">SDA</text>
+    <text x="870" y="418" font-size="11" fill="#0891b2">SDA</text>
   </g>
 
   <!-- Power -->

@@ -38,7 +38,8 @@
  *   MOSFET D4184 PWM/TRIG -> GPIO 18   (shared GND; LED power in on VIN+/VIN-, LED strip on OUT+/OUT-)
  *   Trigger to ESP32-CAM  -> GPIO 16 -> IO13 on the camera (plus a shared GND)
  *   Servo MG996R signal   -> GPIO 17   (servo power from the 5V 3A rail, NOT from the ESP32)
- *   MPU6050               -> SDA 21 / SCL 22 (3V3, GND)
+ *   MPU6050               -> SDA 19 / SCL 23 (3V3, GND). Its own I2C bus: with the LCD and both VL53L0X on
+ *                           the same wires the bus was overloaded and the MPU stopped answering
  *   VL53L0X #1 banknotes  -> SDA 21 / SCL 22 (3V3, GND), XSHUT -> GPIO 26
  *   VL53L0X #2 coins      -> SDA 21 / SCL 22 (3V3, GND), XSHUT -> GPIO 25
  *                           (both XSHUT wires are required: both sensors start at address 0x29, so the
@@ -46,7 +47,7 @@
  *   CH-926 COIN (pulse)   -> GPIO 27   (CH-926 switch on NO; power: its own 12V; its GND joined to the ESP32 GND)
  *   Mains detector        -> GPIO 34   (LM2596 #2 OUT+ 5V -> 10k -> GPIO 34 -> 10k -> 10k -> shared GND: 5V reads
  *                           as 3.3V. Never connect the 5V straight to the pin. The ESP32 itself runs from the UPS)
- *   LCD 16x2 + I2C backpack (PCF8574) -> same SDA 21 / SCL 22, VCC 5V, GND
+ *   LCD 16x2 + I2C backpack (PCF8574) -> SDA 21 / SCL 22 (with both VL53L0X), VCC 5V, GND
  *                           (address 0x27 or 0x3F is found automatically; turn the blue
  *                            potentiometer on the back if the screen is blank or shows only blocks)
  *
@@ -118,8 +119,9 @@ const int PIN_MOSFET     = 18;
 const int PIN_TRIGGER    = 16;
 const int PIN_SERVO      = 17;
 const int PIN_COIN       = 27;               // CH-926 COIN (pulse) output
-const int PIN_POWER      = 34;               // 5V rail of LM2596 #2 through a 10k / 20k divider (input-only pin)
-const int PIN_SDA = 21, PIN_SCL = 22;        // I2C bus shared by MPU6050, both VL53L0X and the LCD
+const int PIN_POWER      = 33;               // 5V rail of LM2596 #2 through a 10k / 20k divider (input-only pin)
+const int PIN_SDA = 21, PIN_SCL = 22;        // I2C bus shared by both VL53L0X and the LCD (Wire)
+const int PIN_MPU_SDA = 19, PIN_MPU_SCL = 23; // I2C bus of the MPU6050 alone (Wire1)
 const int PIN_XSHUT_COIN = 25;               // XSHUT of the coin-storage VL53L0X
 const int PIN_XSHUT_NOTE = 26;               // XSHUT of the banknote-storage VL53L0X
 
@@ -437,24 +439,25 @@ void triggerCamera() {
 }
 
 // ---------- I2C helpers ----------
-bool i2cPresent(uint8_t addr) { Wire.beginTransmission(addr); return Wire.endTransmission() == 0; }
+bool i2cPresentOn(TwoWire& bus, uint8_t addr) { bus.beginTransmission(addr); return bus.endTransmission() == 0; }
+bool i2cPresent(uint8_t addr) { return i2cPresentOn(Wire, addr); }   // VL53L0X + LCD bus
 
 // Restart the bus. A supply dip can leave a sensor halfway through a byte, holding SDA LOW; up to nine
 // clock pulses let it finish. Returns false if a line is still held LOW.
-bool i2cBusReset() {
-  Wire.end();
-  pinMode(PIN_SDA, INPUT_PULLUP);
-  digitalWrite(PIN_SCL, HIGH);
-  pinMode(PIN_SCL, OUTPUT_OPEN_DRAIN | PULLUP);
+bool i2cBusReset(TwoWire& bus, int sda, int scl) {
+  bus.end();
+  pinMode(sda, INPUT_PULLUP);
+  digitalWrite(scl, HIGH);
+  pinMode(scl, OUTPUT_OPEN_DRAIN | PULLUP);
   delayMicroseconds(10);
-  for (int i = 0; i < 9 && digitalRead(PIN_SDA) == LOW; i++) {
-    digitalWrite(PIN_SCL, LOW);  delayMicroseconds(10);
-    digitalWrite(PIN_SCL, HIGH); delayMicroseconds(10);
+  for (int i = 0; i < 9 && digitalRead(sda) == LOW; i++) {
+    digitalWrite(scl, LOW);  delayMicroseconds(10);
+    digitalWrite(scl, HIGH); delayMicroseconds(10);
   }
-  pinMode(PIN_SCL, INPUT_PULLUP);
+  pinMode(scl, INPUT_PULLUP);
   delayMicroseconds(10);
-  bool free = digitalRead(PIN_SDA) == HIGH && digitalRead(PIN_SCL) == HIGH;
-  Wire.begin(PIN_SDA, PIN_SCL);
+  bool free = digitalRead(sda) == HIGH && digitalRead(scl) == HIGH;
+  bus.begin(sda, scl);
   return free;
 }
 
@@ -510,6 +513,14 @@ bool i2cTestStep(const char* what) {
 }
 
 void i2cTest() {
+  Wire1.end();
+  pinMode(PIN_MPU_SDA, INPUT); pinMode(PIN_MPU_SCL, INPUT);
+  delay(5);
+  bool mpuSda = digitalRead(PIN_MPU_SDA), mpuScl = digitalRead(PIN_MPU_SCL);
+  Wire1.begin(PIN_MPU_SDA, PIN_MPU_SCL);
+  Serial.printf("[I2C]    MPU bus (SDA %d, SCL %d): SDA %s, SCL %s, MPU 0x68 %s\n", PIN_MPU_SDA, PIN_MPU_SCL,
+                mpuSda ? "HIGH" : "LOW (STUCK)", mpuScl ? "HIGH" : "LOW (STUCK)",
+                mpuSda && mpuScl && i2cPresentOn(Wire1, 0x68) ? "found" : "NOT FOUND");
   vaultOff(noteVault);
   vaultOff(coinVault);
   delay(20);
@@ -519,7 +530,7 @@ void i2cTest() {
   vaultOff(noteVault);
   vaultOn(coinVault);
   bool coinOk = i2cTestStep("only VL koin ON");
-  Serial.println("[I2C]    expected: 0x68 MPU and 0x27/0x3F LCD always; 0x29 only in the two steps with a VL53 ON");
+  Serial.println("[I2C]    expected: 0x27/0x3F LCD always; 0x29 only in the two steps with a VL53 ON");
   if (!offOk) Serial.println("[I2C]    bus stuck even with both VL53 off: check every VIN, GND, and SDA/SCL wire");
   else {
     if (!noteOk) Serial.println("[I2C]    bus stuck only when VL uang is on: that sensor board is probably faulty");
@@ -565,18 +576,18 @@ void reportVault(Vault& v) {
 // ---------- MPU6050 (raw registers, no library needed) ----------
 const uint8_t MPU = 0x68;
 bool mpuBegin() {
-  Wire.beginTransmission(MPU); Wire.write(0x6B); Wire.write(0);   // wake up
-  if (Wire.endTransmission() != 0) return false;
-  Wire.beginTransmission(MPU); Wire.write(0x1C); Wire.write(0x08); Wire.endTransmission();  // accel +-4 g
-  Wire.beginTransmission(MPU); Wire.write(0x1B); Wire.write(0x08); Wire.endTransmission();  // gyro +-500 deg/s
+  Wire1.beginTransmission(MPU); Wire1.write(0x6B); Wire1.write(0);   // wake up
+  if (Wire1.endTransmission() != 0) return false;
+  Wire1.beginTransmission(MPU); Wire1.write(0x1C); Wire1.write(0x08); Wire1.endTransmission();  // accel +-4 g
+  Wire1.beginTransmission(MPU); Wire1.write(0x1B); Wire1.write(0x08); Wire1.endTransmission();  // gyro +-500 deg/s
   return true;
 }
 bool mpuRead(float& ax, float& ay, float& az, float& gx, float& gy, float& gz) {
-  Wire.beginTransmission(MPU); Wire.write(0x3B);
-  if (Wire.endTransmission(false) != 0) return false;
-  if (Wire.requestFrom(MPU, (uint8_t)14) != 14) return false;
+  Wire1.beginTransmission(MPU); Wire1.write(0x3B);
+  if (Wire1.endTransmission(false) != 0) return false;
+  if (Wire1.requestFrom(MPU, (uint8_t)14) != 14) return false;
   int16_t r[7];
-  for (int i = 0; i < 7; i++) r[i] = (Wire.read() << 8) | Wire.read();
+  for (int i = 0; i < 7; i++) r[i] = (Wire1.read() << 8) | Wire1.read();
   if (r[0] == 0 && r[1] == 0 && r[2] == 0) return false;        // asleep: it lost power and reset itself
   ax = r[0] / 8192.0; ay = r[1] / 8192.0; az = r[2] / 8192.0;   // g
   gx = r[4] / 65.5;   gy = r[5] / 65.5;   gz = r[6] / 65.5;     // deg/s
@@ -745,16 +756,18 @@ const unsigned long VAULT_RETRY_MS  = 30000;       // a sensor that stays missin
 // Call when a sensor is lost, BEFORE restarting anything: says why it went missing.
 void i2cDiagnose() {
   bool sda = digitalRead(PIN_SDA), scl = digitalRead(PIN_SCL);
-  Serial.printf("[I2C]    SDA %s, SCL %s | servo %s, buzzer %s, mains %s\n", sda ? "HIGH" : "LOW", scl ? "HIGH" : "LOW",
+  bool mpuSda = digitalRead(PIN_MPU_SDA), mpuScl = digitalRead(PIN_MPU_SCL);
+  Serial.printf("[I2C]    MPU bus: SDA %s, SCL %s | VL53+LCD bus: SDA %s, SCL %s | servo %s, buzzer %s, mains %s\n", mpuSda ? "HIGH" : "LOW", mpuScl ? "HIGH" : "LOW",
+                sda ? "HIGH" : "LOW", scl ? "HIGH" : "LOW",
                 millis() < servoBusyUntil ? "moving" : "still", buzzerOn ? "ON" : "off", powerLost ? "LOST" : "ok");
-  if (!sda || !scl) {
+  if (!sda || !scl || !mpuSda || !mpuScl) {
     Serial.println("[I2C]    cause: bus held LOW (short, half-loose wire, or a module without power)");
     return;
   }
-  bool mpuHere = i2cPresent(MPU), mpuReset = false;
+  bool mpuHere = i2cPresentOn(Wire1, MPU), mpuReset = false;
   if (mpuHere) {
-    Wire.beginTransmission(MPU); Wire.write(0x6B);
-    if (Wire.endTransmission(false) == 0 && Wire.requestFrom(MPU, (uint8_t)1) == 1) mpuReset = Wire.read() & 0x40;
+    Wire1.beginTransmission(MPU); Wire1.write(0x6B);
+    if (Wire1.endTransmission(false) == 0 && Wire1.requestFrom(MPU, (uint8_t)1) == 1) mpuReset = Wire1.read() & 0x40;
   }
   bool vlReset = i2cPresent(0x29);                 // back at the power-up address
   Serial.printf("[I2C]    MPU %s, VL uang %s, VL koin %s, LCD %s%s\n",
@@ -779,7 +792,7 @@ void i2cWatch() {
 
   if (!hasMpu && nowMs - lastMpuTry >= MPU_RETRY_MS) {
     lastMpuTry = nowMs;
-    bool busFree = i2cBusReset();
+    bool busFree = i2cBusReset(Wire1, PIN_MPU_SDA, PIN_MPU_SCL);
     if (busFree && mpuBegin()) {
       hasMpu = true;
       mpuFails = 0;
@@ -802,7 +815,7 @@ void i2cWatch() {
   if (lost) i2cDiagnose();
   if ((noteVault.ok && coinVault.ok) || (!lost && nowMs - lastVaultTry < VAULT_RETRY_MS)) return;
   lastVaultTry = nowMs;
-  if (!i2cBusReset()) return;
+  if (!i2cBusReset(Wire, PIN_SDA, PIN_SCL)) return;
   // Only the failed ones: both off first, because each wakes up at 0x29.
   for (Vault* v : {&noteVault, &coinVault}) if (!v->ok) vaultOff(*v);
   delay(20);
@@ -1332,7 +1345,7 @@ void selfCheck(bool atBoot) {
   Serial.println("\n========== SELF-CHECK ==========");
   hasMpu = mpuBegin();                       // always wake it: it sleeps (reads 0) after losing power
   mpuFails = 0;
-  Serial.printf("[MPU]    %s\n", hasMpu ? "OK (I2C 0x68)" : "MISSING: check SDA 21 / SCL 22 / 3V3 / GND");
+  Serial.printf("[MPU]    %s\n", hasMpu ? "OK (I2C 0x68)" : "MISSING: check SDA 19 / SCL 23 / 3V3 / GND");
   for (Vault* v : {&noteVault, &coinVault}) if (v->ok && !i2cPresent(v->addr)) v->ok = false;
   if (atBoot || !noteVault.ok || !coinVault.ok) vaultBegin();
   if (noteVault.ok) reportVault(noteVault);
@@ -1437,6 +1450,7 @@ void setup() {
   powerBegin();
 
   Wire.begin(PIN_SDA, PIN_SCL);
+  Wire1.begin(PIN_MPU_SDA, PIN_MPU_SCL);
   tray.setPeriodHertz(50);
   tray.attach(PIN_SERVO, 500, 2400);
   tray.write(TRAY_FLAT);

@@ -82,7 +82,8 @@ menghitung uang; alarm gerakan adalah pendukung.
 | Servo penutup celah | GPIO 13 |
 | MOSFET D4184 → LED ruang baca | GPIO 18 |
 | Trigger ke ESP32-CAM | GPIO 16 → IO13 CAM (GND disatukan) |
-| MPU6050 (0x68), VL53L0X uang (0x30), VL53L0X koin (0x31), LCD 16x2 I2C (0x27/0x3F) | Satu bus: SDA 21, SCL 22 |
+| MPU6050 (0x68) | Bus I2C sendiri: SDA 19, SCL 23 |
+| VL53L0X uang (0x30), VL53L0X koin (0x31), LCD 16x2 I2C (0x27/0x3F) | Satu bus: SDA 21, SCL 22 |
 | XSHUT VL53L0X uang / koin | GPIO 26 / GPIO 25 (kedua sensor dinyalakan satu per satu saat boot agar alamatnya bisa dibedakan) |
 | CH-926 COIN (pulsa) | GPIO 27; daya CH-926 12V, GND disatukan |
 | Detektor listrik putus | GPIO 34 (ADC): OUT+ LM2596 #2 (5V) → 10k → GPIO 34 → 10k → 10k → GND |

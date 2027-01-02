@@ -315,7 +315,9 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
 
 ## 10. LCD 16x2 di ESP32 main
 
-- Wiring: LCD + backpack I2C → SDA 21 / SCL 22 (satu jalur dengan MPU & VL53), VCC 5V, GND.
+- Wiring: LCD + backpack I2C → SDA 21 / SCL 22 (satu jalur dengan kedua VL53L0X), VCC 5V, GND.
+- MPU6050 memakai bus I2C sendiri: SDA 19 / SCL 23, VCC 3V3, GND. Jangan digabung ke GPIO 21/22: dengan LCD dan dua
+  VL53L0X di jalur yang sama, MPU6050 berhenti menjawab.
   Alamat 0x27/0x3F dideteksi otomatis. Layar kosong/kotak-kotak → putar potensiometer biru di belakang.
 - Library: **LiquidCrystal I2C** (Frank de Brabander).
 - `Atur WiFi di HP / KotakAmal-Utama` muncul saat portal Wi-Fi terbuka (lihat bagian 5).
@@ -330,7 +332,7 @@ Buka Serial Monitor ESP32-CAM (115200 baud). Perubahan langsung berlaku dan ters
 - Uji LCD tanpa uang: ketik `t` di Serial Monitor ESP32 main (115200 baud).
 - Perintah Serial Monitor lain di `esp32_main.ino` untuk cek/kalibrasi hardware:
   - `s` — self-check (MPU6050, VL53L0X, IR, LCD, Wi-Fi)
-  - `n` — uji kabel I2C: status SDA/SCL dan alamat yang ditemukan, dengan kedua VL53L0X mati, lalu menyala satu per satu
+  - `n` — uji kabel I2C: bus MPU6050 dulu, lalu bus VL53L0X + LCD dengan kedua VL53L0X mati, lalu menyala satu per satu
   - `c` — jalankan satu siklus donasi lengkap
   - `p` — kirim trigger foto ke ESP32-CAM
   - `d` / `g` — miringkan nampan servo sekali / toggle servo penutup lubang (GPIO 13)
