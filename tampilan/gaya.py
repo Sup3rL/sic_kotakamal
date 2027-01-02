@@ -375,6 +375,7 @@ def css(G: dict) -> str:
   .foto-ringkas .fr-v {{ color: var(--teks); font-weight: 600; margin: .1rem 0 .9rem; }}
   .foto-ringkas .fr-besar {{ font-family: {FONT_JUDUL}; color: var(--zamrud); font-size: clamp(1.8rem, 3vw, 2.3rem);
                              font-weight: 600; line-height: 1.1; margin: .15rem 0 .9rem; }}
+  .foto-ringkas .fr-catatan {{ color: var(--pudar); font-size: .88rem; margin: -.5rem 0 .9rem; }}
   .fr-daftar {{ list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--garis); }}
   .fr-daftar li {{ margin: 0 !important; padding-left: 0 !important; display: grid; grid-template-columns: 1fr auto; gap: .1rem 1rem; padding: .6rem 0;
                    border-bottom: 1px solid var(--garis); }}

@@ -1700,7 +1700,7 @@ def isi_dashboard():
                 unsafe_allow_html=True)
 
 
-STATUS_FOTO = {"ok": "Terbaca", "ragu": "Perlu dicek pengurus", "kosong": "Tidak ada uang", "error": "Gagal dibaca"}
+STATUS_FOTO = {"ok": "Terbaca", "ragu": "Belum yakin terbaca", "kosong": "Tidak ada uang", "error": "Gagal dibaca"}
 
 
 def detail_teknis():
@@ -1714,18 +1714,32 @@ def detail_teknis():
             return
         items = money.get("items", [])
         w = ke_waktu(money.get("waktu"))
+        status = money.get("status")
+        hasil, label, nilai, catatan = STATUS_FOTO.get(status, "-"), "Nominal terbaca", format_rp(money.get("total", 0)), ""
+        if status == "ragu":
+            # foto yang sama ada di panel "infak belum terbaca nominalnya"; kalau pengurus sudah mengeceknya, pakai hasil cek
+            nama = Path(str(money.get("foto", ""))).stem
+            cek = next((r for r in ambil_ragu() if r.get("nama") == nama), None)
+            if cek and cek.get("dicek"):
+                hasil, label = "Sudah dicek pengurus", "Nominal hasil cek"
+                nilai = format_rp(cek.get("nominal_cek") or 0) if cek.get("nominal_cek") else "Bukan uang"
+            else:
+                label, nilai = "Masuk saldo", "Belum"
+                catatan = "Isi nominalnya di bagian \"infak belum terbaca nominalnya\" di atas."
         with st.container(key="baris_foto"):
             kiri, kanan = st.columns([1.2, 1], gap="large")
         with kiri:
             st.image(snap["foto"], width="stretch")
         rincian = "".join(f'<li><span>{html.escape(str(it["kelas"]))}</span><b class="num">'
-                          f'{format_rp(it.get("nominal", 0))}</b><i>keyakinan {it["confidence"]:.0%}</i></li>'
+                          f'{format_rp(it.get("nominal", 0))}</b><i>keyakinan {it["confidence"]:.0%}'
+                          f'{"" if it.get("yakin", True) else ", belum yakin"}</i></li>'
                           for it in items) or '<li class="kosong">Tidak ada uang yang terbaca di foto ini.</li>'
         kanan.markdown(f'<div class="foto-ringkas"><p class="fr-l">Waktu foto</p><p class="fr-v">'
                        f'{html.escape(_waktu_pendek(w)) if w else "-"}</p>'
-                       f'<p class="fr-l">Hasil</p><p class="fr-v">{html.escape(STATUS_FOTO.get(money.get("status"), "-"))}</p>'
-                       f'<p class="fr-l">Nominal terbaca</p><div class="fr-besar num">{format_rp(money.get("total", 0))}</div>'
-                       f'<ul class="fr-daftar">{rincian}</ul></div>', unsafe_allow_html=True)
+                       f'<p class="fr-l">Hasil</p><p class="fr-v">{html.escape(hasil)}</p>'
+                       f'<p class="fr-l">{label}</p><div class="fr-besar num">{html.escape(nilai)}</div>'
+                       + (f'<p class="fr-catatan">{html.escape(catatan)}</p>' if catatan else "")
+                       + f'<ul class="fr-daftar">{rincian}</ul></div>', unsafe_allow_html=True)
     foto_terakhir()
 
 
