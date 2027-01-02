@@ -26,6 +26,8 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+import awan
+
 ROOT = Path(__file__).resolve().parent
 PENGELUARAN_FILE = ROOT / "hasil" / "pengeluaran.json"
 SECRETS_FILE = ROOT / ".streamlit" / "secrets.toml"
@@ -182,6 +184,8 @@ def ambil_data(server: str = SERVER_DEFAULT) -> dict:
 
     def get(path):
         try:
+            if awan.aktif():       # dashboard online: dari Supabase
+                return awan.jawab(path)
             r = requests.get(f"{server}{path}", timeout=2)
             r.raise_for_status()
             return r.json()
@@ -192,7 +196,7 @@ def ambil_data(server: str = SERVER_DEFAULT) -> dict:
     donasi = get("/donasi/history") if status is not None else None
     ragu = get("/ragu") if status is not None else None
     try:
-        keluar = json.loads(PENGELUARAN_FILE.read_text(encoding="utf-8"))
+        keluar = awan.baca_json(PENGELUARAN_FILE)
     except FileNotFoundError:
         keluar = []                  # belum pernah ada pengeluaran
     except (OSError, ValueError):

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["sin1"],
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{photos/**,data/**,data_bersih/**,docs/**,firmware/**,hasil/**,static/**,tampilan/**,scripts/**,deploy/**,ai/mpu6050/**,ai/money/models/uang_kertas_kotak_v1.onnx,ai/money/models/uang_kertas_kotak_v2.onnx,ai/money/models/uang_kertas_v2.onnx,ai/money/models/uang_v2.onnx,*.ipynb,*.md,dashboard.py,dashboard_jamaah.py,asisten.py,laporan_excel.py,bukti.py,.streamlit/**}"
+    }
+  },
+  "rewrites": [
+    { "source": "/(.*)", "destination": "/api/index?__jalur=/$1" }
+  ]
+}

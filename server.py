@@ -54,12 +54,13 @@ Browser: http://localhost:8000  -> foto terakhir + hasil deteksi terakhir.
 """
 import html
 import json
+import random
 import re
 import socket
 import sys
 import threading
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -67,9 +68,20 @@ from urllib.parse import parse_qs, urlparse
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from ai.money.predict import MoneyDetector  # noqa: E402
-from ai.mpu6050.predict import load_bundle as load_mpu_bundle, predict_features as predict_mpu_features  # noqa: E402
+try:   # model gerakan cadangan untuk firmware lama (di server online tidak dipasang: label dari ESP32)
+    from ai.mpu6050.predict import load_bundle as load_mpu_bundle, predict_features as predict_mpu_features  # noqa: E402
+except ImportError:
+    load_mpu_bundle = predict_mpu_features = None
+import awan  # noqa: E402  (server online: data di Supabase, bukan di folder hasil/)
 import notif_web  # noqa: E402  (notifikasi alarm ke semua perangkat pengurus lewat Web Push)
+import kunci_pengurus  # noqa: E402  (token perintah pengurus; dibuat scripts/atur_password.py)
+
+# Server online (Vercel): SUPABASE_URL + SUPABASE_KEY diisi. Tiap permintaan bisa dilayani mesin yang berbeda,
+# jadi semua keadaan (isi kotak, alarm, perintah pengurus) dibaca dan ditulis ke Supabase, bukan ke memori.
+# Tanpa itu (laptop): semuanya seperti biasa, di memori + folder hasil/.
+AWAN = awan.aktif()
+if AWAN:
+    awan.atur_zona()
 
 PORT = 8000
 PHOTO_DIR = HERE / "photos"
@@ -98,7 +110,7 @@ coin_ids = deque(maxlen=500)   # id koin yang sudah dicatat: kiriman ulang dari 
 NOMINAL_KOIN = (100, 200, 500, 1000)
 mpu_features = {}
 mpu_history = deque(maxlen=600)   # ±10 menit @1 Hz, terbaru di depan
-web_push = notif_web.WebPush()
+web_push = notif_web.WebPush(awan=AWAN)
 pantau_alarm = notif_web.PantauAlarm(bangunkan=web_push.kirim_semua)
 _admin_lock = threading.Lock()
 _ragu_lock = threading.Lock()
@@ -133,12 +145,18 @@ def load_admin():
 
 
 def append_admin_log(text):
+    if AWAN:
+        awan.tambah("admin_log", {"waktu": f"{now():%Y-%m-%d %H:%M:%S}", "aksi": text})
+        return
     ADMIN_LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     with ADMIN_LOG_FILE.open("a", encoding="utf-8") as f:
         f.write(f"{now():%Y-%m-%d %H:%M:%S} | {text}\n")
 
 
 def read_admin_log(limit=30):
+    if AWAN:
+        return [{"waktu": r["waktu"], "aksi": r["aksi"]}
+                for r in awan.pilih("admin_log", select="waktu,aksi", order="id.desc", limit=limit)]
     try:
         lines = ADMIN_LOG_FILE.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -152,6 +170,10 @@ def read_admin_log(limit=30):
 
 
 def admin_snapshot():
+    if AWAN:
+        k = awan.kotak()
+        lcd_state["terkumpul"] = int(k.get("terkumpul") or 0)   # handler membaca isi kotak dari lcd_state
+        return awan.admin_dari_kotak(k)
     with _admin_lock:
         d = dict(admin_state)
     d["stop_pending"] = d.pop("stop_pending_sejak") is not None
@@ -186,14 +208,28 @@ def buzzer_command():
     return "normal"
 
 
+POLA_LOG = re.compile(r"^(\S+ \S+) \| \S+ cam=(\S+) status=(\S+) total=Rp([\d.]+) n=(\d+)\s*(.*)$")
+
+
+def donasi_dari_baris(line):
+    """Satu baris log.txt -> baris tabel donasi di Supabase (kolom sama dengan hasil parse_money_log)."""
+    m = POLA_LOG.match(line.strip())
+    if not m:
+        raise ValueError(f"baris log tidak dikenal: {line}")
+    return {"waktu": m[1], "cam": m[2], "status": m[3], "nominal": int(m[4].replace(".", "")),
+            "jumlah_uang": int(m[5]), "deteksi": m[6], "baris": line}
+
+
 def parse_money_log():
     """hasil/log.txt -> list donasi. Contoh baris:
     2026-12-02 02:10:12 | 02:10:12 cam=top status=ok total=Rp10.000 n=1 k10000@0.93"""
+    if AWAN:
+        return awan.jawab("/donasi/history")
     try:
         lines = LOG_FILE.read_text(encoding="utf-8", errors="ignore").splitlines()
     except OSError:
         return []
-    pat = re.compile(r"^(\S+ \S+) \| \S+ cam=(\S+) status=(\S+) total=Rp([\d.]+) n=(\d+)\s*(.*)$")
+    pat = POLA_LOG
     rows = []
     for line in lines:
         m = pat.match(line.strip())
@@ -205,6 +241,17 @@ def parse_money_log():
 
 def simpan_ragu(nama, ts, cam, items, gambar):
     """Foto berstatus ragu disimpan terpisah agar pengurus bisa mengecek nominalnya sendiri."""
+    if AWAN:
+        if gambar is not None:
+            import cv2
+            ok, jpg = cv2.imencode(".jpg", gambar)
+            if ok:
+                awan.unggah(f"ragu/{nama}.jpg", jpg.tobytes())
+        awan.tambah("ragu", {"nama": nama, "waktu": ts.isoformat(), "cam": cam,
+                             "tebakan": sum(int(d.get("nominal", 0)) for d in items),
+                             "items": [{k: d.get(k) for k in ("kelas", "nominal", "confidence")} for d in items]},
+                    on_conflict="nama", abaikan=True)
+        return
     RAGU_DIR.mkdir(parents=True, exist_ok=True)
     if gambar is not None:
         import cv2
@@ -217,6 +264,8 @@ def simpan_ragu(nama, ts, cam, items, gambar):
 
 
 def daftar_ragu():
+    if AWAN:
+        return awan.jawab("/ragu")
     rows = []
     for f in sorted(RAGU_DIR.glob("*.json"), reverse=True) if RAGU_DIR.exists() else []:
         try:
@@ -232,6 +281,15 @@ def cek_ragu(nama, nominal):
         return 400, "nama foto tidak valid"
     if nominal < 0 or nominal > 100_000_000:
         return 400, "nominal tidak valid"
+    if AWAN:
+        r = awan.rpc("cek_ragu", p_nama=nama, p_nominal=nominal, p_dicek_pada=now().isoformat(timespec="seconds"),
+                     p_cam=LCD_CAM)
+        if r["kode"] != 200:
+            return r["kode"], r["pesan"]
+        lcd_state["terkumpul"] = int(r["terkumpul"])
+        if nominal == 0:
+            append_admin_log(f"Foto {datetime.fromisoformat(r['waktu']):%H.%M} dicek manual: bukan uang")
+        return 200, "tersimpan"
     f = RAGU_DIR / f"{nama}.json"
     with _ragu_lock:
         try:
@@ -258,6 +316,8 @@ def cek_ragu(nama, nominal):
 
 
 def baca_pengosongan():
+    if AWAN:
+        return awan.jawab("/pengosongan")
     try:
         rows = json.loads(PENGOSONGAN_FILE.read_text(encoding="utf-8"))
         return rows if isinstance(rows, list) else []
@@ -276,19 +336,26 @@ def kosongkan_kotak(petugas, dihitung=None, catatan=""):
         return 400, {"error": "nama petugas wajib diisi"}
     if dihitung is not None and not 0 <= dihitung <= 1_000_000_000:
         return 400, {"error": "hasil hitung tidak valid"}
-    with _kosong_lock:
-        with _lock:
-            tercatat = lcd_state["terkumpul"]
-            lcd_state["terkumpul"] = 0
-            OUT_DIR.mkdir(parents=True, exist_ok=True)
-            TOTAL_FILE.write_text(json.dumps({"seq": lcd_state["seq"], "terkumpul": 0}), encoding="utf-8")
-        data = {"waktu": now().isoformat(timespec="seconds"), "tercatat": tercatat,
-                "dihitung": dihitung, "selisih": None if dihitung is None else dihitung - tercatat,
-                "petugas": petugas, "catatan": catatan}
-        rows = baca_pengosongan() + [data]
-        tmp = PENGOSONGAN_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(PENGOSONGAN_FILE)
+    if AWAN:
+        data = awan.rpc("kosongkan_kotak", p_waktu=now().isoformat(timespec="seconds"), p_dihitung=dihitung,
+                        p_petugas=petugas, p_catatan=catatan)
+        tercatat = int(data["tercatat"])
+        data = {k: data[k] for k in ("waktu", "tercatat", "dihitung", "selisih", "petugas", "catatan")}
+        lcd_state["terkumpul"] = 0
+    else:
+        with _kosong_lock:
+            with _lock:
+                tercatat = lcd_state["terkumpul"]
+                lcd_state["terkumpul"] = 0
+                OUT_DIR.mkdir(parents=True, exist_ok=True)
+                TOTAL_FILE.write_text(json.dumps({"seq": lcd_state["seq"], "terkumpul": 0}), encoding="utf-8")
+            data = {"waktu": now().isoformat(timespec="seconds"), "tercatat": tercatat,
+                    "dihitung": dihitung, "selisih": None if dihitung is None else dihitung - tercatat,
+                    "petugas": petugas, "catatan": catatan}
+            rows = baca_pengosongan() + [data]
+            tmp = PENGOSONGAN_FILE.with_suffix(".tmp")
+            tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.replace(PENGOSONGAN_FILE)
     hitung = "" if dihitung is None else f", dihitung {format_rp(dihitung)}"
     append_admin_log(f"Kotak dikosongkan oleh {petugas}: tercatat {format_rp(tercatat)}{hitung}")
     return 200, data
@@ -304,6 +371,19 @@ def catat_koin(data):
     if nominal != 0 and nominal not in NOMINAL_KOIN:
         raise ValueError("nominal koin tidak dikenal")
     ts = now()
+    if AWAN:
+        line = f"{ts:%H:%M:%S} cam={LCD_CAM} status=koin total={format_rp(nominal)} n=1 pulsa={pulsa}"
+        r = awan.rpc("koin_masuk", p_id=kid, p_pulsa=pulsa, p_nominal=nominal, p_waktu=ts.isoformat(),
+                     p_donasi=donasi_dari_baris(f"{ts:%Y-%m-%d %H:%M:%S} | {line}"))
+        lcd_state["terkumpul"] = int(r["terkumpul"] or 0)
+        if not r["baru"]:
+            return "sudah tercatat"
+        if nominal > 0:
+            print(line)
+        else:
+            print(f"[KOIN] {pulsa} pulsa tidak dikenal, tidak masuk total")
+            append_admin_log(f"Koin tidak dikenal ({pulsa} pulsa), tidak masuk total")
+        return "tersimpan"
     with _lock:
         if kid in coin_ids:
             return "sudah tercatat"
@@ -346,6 +426,9 @@ def latest_photo():
 
 
 def append_log(line):
+    if AWAN:
+        awan.tambah("donasi", donasi_dari_baris(line))
+        return
     LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
     with LOG_FILE.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
@@ -376,7 +459,7 @@ def _short_time(iso_str):
     return iso_str[11:19] if len(iso_str) >= 19 else iso_str
 
 
-def render_dashboard_html(payload):
+def render_dashboard_html(payload, jeda_ms=1000):
     mpu = payload["mpu"]
     feats = payload["mpu_features"]
     hist = payload["mpu_history"]
@@ -625,15 +708,63 @@ def render_dashboard_html(payload):
         // abaikan error jaringan sementara saat server restart
       }}
     }}
-    setInterval(refreshDashboard, 1000);
+    setInterval(refreshDashboard, {jeda_ms});
   </script>
 </body>
 </html>"""
 
 
+def muat_detektor():
+    """Model uang kertas (onnxruntime + OpenCV, beberapa detik). Di server online baru dimuat saat foto pertama,
+    supaya kiriman gerakan dari ESP32 tetap cepat walau mesin baru dinyalakan."""
+    from ai.money.predict import MoneyDetector
+    return MoneyDetector(str(MONEY_MODEL))
+
+
+def cek_online():
+    """GET /cek di server online: untuk memastikan deploy berhasil (database, model uang, token, notifikasi)."""
+    hasil = {"server": "online"}
+    try:
+        k = awan.kotak("seq,terkumpul")
+        hasil["database"] = f"terhubung (isi kotak {format_rp(k['terkumpul'])}, hasil foto ke-{k['seq']})"
+    except awan.GagalAwan as e:
+        hasil["database"] = f"GAGAL: {e}"
+    try:
+        import cv2  # noqa: F401
+        import onnxruntime  # noqa: F401
+        hasil["model_uang"] = "siap" if MONEY_MODEL.is_file() else f"GAGAL: {MONEY_MODEL.name} tidak ikut terunggah"
+    except ImportError as e:
+        hasil["model_uang"] = f"GAGAL: paket belum terpasang ({e.name}), cek api/requirements.txt"
+    hasil["token_pengurus"] = "terpasang" if kunci_pengurus.token_server() else "BELUM: isi PENGURUS_TOKEN"
+    try:
+        hasil["notifikasi"] = f"{len(web_push.langganan.semua())} perangkat pengurus terdaftar"
+    except awan.GagalAwan:
+        hasil["notifikasi"] = "-"
+    return hasil
+
+
+def alarm_awan():
+    """Pemantau alarm online: keadaannya disimpan di Supabase (kolom kotak.alarm), bukan di memori."""
+    k = awan.kotak("alarm,buzzer_mati")
+    a = notif_web.PantauAlarm.dari_dict(k.get("alarm"), bangunkan=web_push.kirim_semua)
+    a._bisu = bool(k.get("buzzer_mati"))
+    return a
+
+
+def simpan_alarm_awan(a, sebelum):
+    if a.ke_dict() != sebelum:
+        awan.ubah("kotak", {"alarm": a.ke_dict()}, id="eq.1")
+
+
 class Handler(BaseHTTPRequestHandler):
     detector = None
     mpu_bundle = None
+
+    @classmethod
+    def _detektor(cls):
+        if cls.detector is None and AWAN:
+            cls.detector = muat_detektor()
+        return cls.detector
 
     # Rute Web Push dipanggil dari browser (dashboard / service worker) di alamat lain, jadi perlu izin CORS.
     # Hanya rute ini; rute /admin/ tetap tanpa CORS.
@@ -653,12 +784,21 @@ class Handler(BaseHTTPRequestHandler):
     def _cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
 
+    def _pengurus_ok(self) -> bool:
+        """Perintah pengurus (/admin/...) hanya dengan token dari dashboard DKM yang sudah login. Tanpa token di
+        secrets.toml / environment (belum diatur), server bersikap seperti dulu: hanya aman di Wi-Fi sendiri."""
+        token = kunci_pengurus.token_server()
+        if not token or kunci_pengurus.token_cocok(self.headers.get(kunci_pengurus.HEADER_TOKEN), token):
+            return True
+        self._send_json(401, {"error": "perintah pengurus ditolak: token salah atau tidak ada"})
+        return False
+
     def _handle_push(self, url):
         if url.path == "/push/kunci":
             self._send_json(200, {"kunci": web_push.vapid.publik}, cors=True)
             return
         if url.path == "/alarm/status":
-            self._send_json(200, pantau_alarm.status(), cors=True)
+            self._send_json(200, (alarm_awan() if AWAN else pantau_alarm).status(), cors=True)
             return
         length = int(self.headers.get("Content-Length", 0))
         try:
@@ -677,7 +817,21 @@ class Handler(BaseHTTPRequestHandler):
             web_push.langganan.hapus(str(data.get("endpoint") or ""))
             self._send_json(200, {"ok": True}, cors=True)
 
+    def _aman(self, kerja):
+        """Server online: Supabase sedang tidak bisa dihubungi -> 503 (ESP32 mencoba lagi), bukan error 500."""
+        try:
+            kerja()
+        except awan.GagalAwan as e:
+            print(f"[AWAN] {e}")
+            self._send_json(503, {"error": "database online tidak terhubung, coba lagi"})
+
     def do_POST(self):
+        self._aman(self._do_post)
+
+    def do_GET(self):
+        self._aman(self._do_get)
+
+    def _do_post(self):
         url = urlparse(self.path)
         if url.path in ("/push/daftar", "/push/hapus"):
             self._handle_push(url)
@@ -689,13 +843,17 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_coin()
             return
         if url.path.startswith("/admin/"):
-            self._handle_admin(url)
+            if self._pengurus_ok():
+                self._handle_admin(url)
             return
         if url.path != "/capture":
             self.send_error(404)
             return
         cam = parse_qs(url.query).get("cam", ["top"])[0].replace("/", "_")
         data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if AWAN:
+            self._capture_awan(cam, data)
+            return
 
         ts = now()
         folder = PHOTO_DIR / cam
@@ -744,6 +902,60 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _deteksi(self, data):
+        try:
+            return self._detektor().predict(data)
+        except Exception as e:
+            return {"status": "error", "total": 0, "items": [], "error": str(e), "result": None}
+
+    def _capture_awan(self, cam, data):
+        """POST /capture di server online: foto ke Supabase Storage, hasil ke database (hasil_foto)."""
+        ts = now()
+        nama = f"{ts:%Y%m%d_%H%M%S_%f}"[:-3] + ".jpg"
+        foto = f"foto/{cam}/{nama}"
+        awan.unggah(foto, data)
+        hasil = self._deteksi(data)
+        ringkas = " ".join(f"{d['kelas']}@{d['confidence']:.2f}" for d in hasil["items"])
+        line = (f"{ts:%H:%M:%S} cam={cam} status={hasil['status']} "
+                f"total=Rp{hasil['total']:,} n={len(hasil['items'])} {ringkas}".replace(",", "."))
+        print(line)
+        import cv2
+        if hasil.get("result") is not None:
+            ok, jpg = cv2.imencode(".jpg", hasil["result"])
+            if ok:
+                awan.unggah(awan.jalur_berkotak(foto), jpg.tobytes())
+        latest = {"waktu": ts.isoformat(), "cam": cam, "foto": foto, **{k: hasil[k] for k in ("status", "total", "items")}}
+        r = awan.rpc("hasil_foto", p_donasi=donasi_dari_baris(f"{ts:%Y-%m-%d %H:%M:%S} | {line}"),
+                     p_lcd=cam == LCD_CAM, p_money=latest, p_foto=foto)
+        if cam == LCD_CAM and hasil["status"] == "ragu":
+            gambar = hasil.get("result")
+            if gambar is None:
+                import numpy as np
+                gambar = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+            simpan_ragu(Path(nama).stem, ts, cam, hasil["items"], gambar)
+        self._send_json(200, {"cam": cam, "saved": nama, "count": int(r["seq"]),
+                              "status": hasil["status"], "total": hasil["total"]})
+
+    def _mpu_awan(self, result, clean_features, isi, isi_koin):
+        """POST /mpu/predict di server online. Satu panggilan database (mpu_masuk) mencatat gerakan dan mengambil
+        perintah pengurus; keadaan alarm hanya ditulis kalau berubah."""
+        r = awan.rpc("mpu_masuk", p_waktu=result["waktu"], p_label=result["label"],
+                     p_confidence=float(result["confidence"]), p_fitur=clean_features, p_isi=isi, p_isi_koin=isi_koin)
+        sejak = r.get("stop_pending_sejak")
+        if r.get("buzzer_mati"):
+            perintah = "mute"
+        elif sejak and (now() - datetime.fromisoformat(sejak)).total_seconds() <= STOP_VALID_S:
+            perintah = "stop"
+        else:
+            perintah = "normal"
+        a = notif_web.PantauAlarm.dari_dict(r.get("alarm"), bangunkan=web_push.kirim_semua)
+        sebelum = a.ke_dict()
+        a.catat(result["label"], float(result["confidence"]), buzzer_mati=(perintah == "mute"))
+        simpan_alarm_awan(a, sebelum)
+        if random.random() < 0.002:     # sesekali: riwayat gerakan lebih dari 7 hari dibuang (batas 500 MB)
+            awan.hapus("mpu_log", waktu=f"lt.{(now() - timedelta(days=7)).isoformat()}")
+        return perintah
+
     def _handle_coin(self):
         length = int(self.headers.get("Content-Length", 0))
         if length <= 0 or length > 1024:
@@ -776,7 +988,7 @@ class Handler(BaseHTTPRequestHandler):
             # Firmware lama hanya mengirim fitur: server yang menebak.
             prediction = label_dari_esp32(features)
             if prediction is None:
-                if self.mpu_bundle is None:
+                if self.mpu_bundle is None or predict_mpu_features is None:
                     self._send_json(503, {"error": "model MPU tidak tersedia di server"})
                     return
                 prediction = predict_mpu_features(features, bundle=self.mpu_bundle)
@@ -796,6 +1008,9 @@ class Handler(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 return -1
         isi, isi_koin = persen("isi_brankas"), persen("isi_koin")
+        if AWAN:
+            self._send_json(200, {**result, "buzzer": self._mpu_awan(result, clean_features, isi, isi_koin)})
+            return
         with _mpu_lock:
             mpu_state = result
             mpu_features = clean_features
@@ -836,6 +1051,26 @@ class Handler(BaseHTTPRequestHandler):
                 return
             kode, data = kosongkan_kotak(q.get("petugas", [""])[0], dihitung, q.get("catatan", [""])[0])
             self._send_json(kode, data)
+            return
+        if AWAN and url.path in ("/admin/buzzer/stop", "/admin/buzzer/mute"):
+            if url.path == "/admin/buzzer/stop":
+                awan.ubah("kotak", {"stop_pending_sejak": waktu, "stop_terakhir": waktu}, id="eq.1")
+                append_admin_log("Alarm dihentikan dari dashboard")
+                a = alarm_awan()
+                sebelum = a.ke_dict()
+                a.hentikan()
+                simpan_alarm_awan(a, sebelum)
+            else:
+                on = parse_qs(url.query).get("on", ["1"])[0] in ("1", "true", "on")
+                berubah = bool(awan.kotak("buzzer_mati")["buzzer_mati"]) != on
+                nilai = {"buzzer_mati": on, "buzzer_mati_sejak": waktu if on else None}
+                if not on:
+                    nilai.update(stop_pending_sejak=waktu, stop_terakhir=waktu)
+                awan.ubah("kotak", nilai, id="eq.1")
+                if berubah:
+                    append_admin_log("Alarm diubah ke Off dari dashboard" if on else "Alarm dikembalikan ke On")
+            snap = admin_snapshot()
+            self._send_json(200, {**snap, "terkumpul": lcd_state["terkumpul"]})
             return
         if url.path == "/admin/buzzer/stop":
             with _admin_lock:
@@ -898,10 +1133,51 @@ class Handler(BaseHTTPRequestHandler):
             "money": money,
         }
 
-    def do_GET(self):
+    RUTE_AWAN = ("/mpu/latest", "/mpu/history", "/dashboard.json", "/donasi/history", "/pengosongan", "/ragu")
+
+    def _get_awan(self, url):
+        """GET di server online. Mengembalikan False kalau rute ini dilayani seperti biasa (do_GET)."""
+        if url.path in self.RUTE_AWAN:
+            self._send_json(200, awan.jawab(url.path))
+        elif url.path == "/admin/state":
+            if self._pengurus_ok():
+                self._send_json(200, awan.jawab("/admin/state"))
+        elif url.path == "/lcd":
+            d = awan.kotak("seq,status,total,terkumpul")
+            self._send_bytes("text/plain", f"{d['seq']};{d['status']};{d['total']};{d['terkumpul']}".encode())
+        elif url.path in ("/ragu/foto", "/latest.jpg"):
+            if url.path == "/ragu/foto":
+                nama = parse_qs(url.query).get("nama", [""])[0]
+                data = awan.unduh(f"ragu/{nama}.jpg") if NAMA_FOTO.match(nama) else None
+            else:
+                foto = awan.kotak("foto").get("foto")
+                data = awan.unduh(foto) if foto else None
+            if not data:
+                self.send_error(404, "foto tidak ditemukan")
+                return True
+            # alamat foto tidak pernah berubah isinya: boleh disimpan browser, tidak perlu ditanya lagi
+            self._send_bytes("image/jpeg", data, cache="private, max-age=86400")
+        elif url.path == "/latest.json":
+            money = awan.kotak("money").get("money")
+            if not money:
+                self.send_error(404, "no result yet")
+                return True
+            self._send_json(200, money)
+        elif url.path == "/cek":
+            self._send_json(200, cek_online())
+        elif url.path == "/":
+            self._send_bytes("text/html; charset=utf-8",
+                             render_dashboard_html(awan.jawab("/dashboard.json"), jeda_ms=15000).encode("utf-8"))
+        else:
+            return False
+        return True
+
+    def _do_get(self):
         url = urlparse(self.path)
         if url.path in ("/push/kunci", "/alarm/status"):
             self._handle_push(url)
+            return
+        if AWAN and self._get_awan(url):
             return
         if url.path == "/lcd":
             with _lock:
@@ -928,6 +1204,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, baca_pengosongan())
             return
         if url.path == "/admin/state":
+            if not self._pengurus_ok():
+                return
             with _lock:
                 terkumpul = lcd_state["terkumpul"]
             self._send_json(200, {**admin_snapshot(), "terkumpul": terkumpul, "log": read_admin_log()})
@@ -961,8 +1239,10 @@ class Handler(BaseHTTPRequestHandler):
         payload = self._dashboard_payload()
         self._send_bytes("text/html; charset=utf-8", render_dashboard_html(payload).encode("utf-8"))
 
-    def _send_bytes(self, ctype, data):
+    def _send_bytes(self, ctype, data, cache=None):
         self.send_response(200)
+        if cache:
+            self.send_header("Cache-Control", cache)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -989,13 +1269,15 @@ if __name__ == "__main__":
     load_total()
     load_admin()
     try:
-        Handler.detector = MoneyDetector(str(MONEY_MODEL))
+        Handler.detector = muat_detektor()
         print(f"AI dimuat: model {MONEY_MODEL.name}. Mulai mendengarkan di port {PORT}...")
     except Exception as e:
         print(f"GAGAL memuat AI: {e}")
         print("Jalankan dari folder ai/ pakai venv AI (.venv/bin/python ../server.py)")
         sys.exit(1)
     try:
+        if load_mpu_bundle is None:
+            raise ImportError("scikit-learn/joblib belum terpasang")
         Handler.mpu_bundle = load_mpu_bundle()
         print(f"AI MPU dimuat: {HERE / 'ai' / 'mpu6050' / 'models' / 'mpu6050_rf.joblib'}")
     except Exception as e:
@@ -1008,4 +1290,6 @@ if __name__ == "__main__":
     print(f"Terkumpul sejauh ini: Rp{lcd_state['terkumpul']:,} (reset semua data: python scripts/reset_data.py)".replace(",", "."))
     print(f"Foto: {PHOTO_DIR}  |  Hasil: {OUT_DIR}  |  MPU: POST /mpu/predict  |  Browser: http://localhost:{PORT}")
     print(f"Notifikasi alarm (Web Push): {len(web_push.langganan.semua())} perangkat pengurus terdaftar")
+    print("Perintah pengurus: " + ("dikunci token (hanya dashboard DKM yang sudah login)" if kunci_pengurus.token_server()
+          else "BELUM dikunci. Buat password pengurus: python scripts/atur_password.py"))
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

@@ -1,0 +1,8 @@
+# Paket dashboard (dashboard.py untuk pengurus, dashboard_jamaah.py untuk jemaah) di Streamlit Community Cloud.
+# Server AI di laptop memakai ai/requirements.txt; server online di Vercel memakai api/requirements.txt.
+streamlit==1.69.0
+pandas>=2.2,<4
+altair>=5,<7
+requests>=2.31,<3
+openpyxl>=3.1
+pillow>=10

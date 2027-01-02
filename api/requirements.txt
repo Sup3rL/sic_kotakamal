@@ -1,0 +1,6 @@
+# Paket untuk server online di Vercel (api/index.py -> server.py). Dashboard Streamlit memakai requirements.txt
+# di folder utama. Model gerakan jalan di ESP32, jadi scikit-learn tidak perlu di sini.
+onnxruntime==1.32.0
+opencv-python-headless==5.0.0.93
+numpy==2.5.5
+requests>=2.31,<3

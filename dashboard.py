@@ -8,6 +8,8 @@ Satu halaman untuk pengurus masjid:
 Ditambah: saldo kas infak (sorotan utama), foto yang nominalnya belum terbaca untuk dicek manual, isi kotak,
 kosongkan kotak (dengan konfirmasi ketik kode), pengaturan alarm, buku kas pengeluaran, unduh laporan Excel,
 dan aktivitas terakhir. Tampilan menyesuaikan lebar layar: HP, HP lipat, tablet, laptop, dan monitor lebar.
+Dashboard ini hanya terbuka setelah login pengurus (kunci_pengurus.py; password dibuat dengan
+scripts/atur_password.py). Dashboard jemaah tetap terbuka untuk umum.
 
 Menghapus SEMUA data uji coba tetap lewat terminal: python scripts/reset_data.py
 
@@ -32,8 +34,13 @@ import requests
 import streamlit as st
 
 import asisten
+import awan
 import bukti
+import kunci_pengurus
 from laporan_excel import buat_laporan
+
+if awan.aktif():        # dashboard online (Streamlit Cloud): data dari Supabase, jam diatur ke WIB
+    awan.atur_zona()
 
 ROOT = Path(__file__).resolve().parent
 OUT_DIR = ROOT / "hasil"
@@ -45,6 +52,10 @@ PENGOSONGAN_FILE = OUT_DIR / "pengosongan.json"  # riwayat pengosongan kotak (di
 # ---------------------------------------------------------------- pengaturan
 NAMA_KOTAK = "Kotak Amal Cerdas"           # ganti dengan nama masjid, mis. "Kotak Amal Masjid Al-Ikhlas"
 SERVER_DEFAULT = "http://127.0.0.1:8000"   # bukan "localhost": di Windows itu dicoba lewat IPv6 dulu (±2 detik)
+try:   # dashboard online: alamat server.py di Vercel dari Secrets (server = "https://....vercel.app")
+    SERVER_DEFAULT = str(st.secrets.get("server", "") or SERVER_DEFAULT).strip().rstrip("/")
+except Exception:      # tidak ada secrets.toml
+    pass
 
 KATEGORI = ["Operasional masjid", "Listrik & air", "Kebersihan", "Kegiatan & kajian", "Santunan & sosial",
             "Perbaikan & pembangunan"]
@@ -166,6 +177,9 @@ def daftar_kejadian(mpu: pd.DataFrame, log_aksi: list[dict]) -> pd.DataFrame:
 
 # ---------------------------------------------------------------- pengeluaran (hasil/pengeluaran.json)
 def _tulis_json(path: Path, data) -> None:
+    if awan.aktif():                                 # dashboard online: disimpan di Supabase
+        awan.tulis_simpanan(path.stem, data)
+        return
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -174,7 +188,7 @@ def _tulis_json(path: Path, data) -> None:
 
 def baca_kategori_tambahan() -> list[str]:
     try:
-        data = json.loads(KATEGORI_FILE.read_text(encoding="utf-8"))
+        data = awan.baca_json(KATEGORI_FILE)
     except (OSError, ValueError):
         return []
     return [str(k).strip() for k in data if isinstance(k, str) and str(k).strip()]
@@ -213,7 +227,7 @@ def hapus_kategori(nama: str) -> None:
 def baca_pengeluaran() -> pd.DataFrame:
     """Pengeluaran + data bukti. Baris lama tanpa id diberi id tetap (disimpan sekali) supaya fotonya bisa dikaitkan."""
     try:
-        rows = json.loads(PENGELUARAN_FILE.read_text(encoding="utf-8"))
+        rows = awan.baca_json(PENGELUARAN_FILE)
     except (OSError, ValueError):
         rows = []
     if any(not r.get("id") for r in rows):
@@ -276,7 +290,7 @@ def simpan_pengeluaran(df: pd.DataFrame, batas: int | None = None, total_lama: i
 
 def _baca_json_pengeluaran() -> list[dict]:
     try:
-        rows = json.loads(PENGELUARAN_FILE.read_text(encoding="utf-8"))
+        rows = awan.baca_json(PENGELUARAN_FILE)
         return rows if isinstance(rows, list) else []
     except (OSError, ValueError):
         return []
@@ -325,15 +339,24 @@ def pesan_melebihi(total: int, batas: int) -> str:
 
 
 # ---------------------------------------------------------------- data dari server.py
+def _hdr() -> dict:
+    """Token pengurus untuk server.py (perintah pengurus ditolak tanpa token ini)."""
+    token = pengaturan_pengurus()["token"]
+    return {kunci_pengurus.HEADER_TOKEN: token} if token else {}
+
+
 def _get(server: str, path: str):
-    r = requests.get(f"{server}{path}", timeout=1.5)
+    if awan.aktif():      # dashboard online: dibaca langsung dari Supabase (hemat kuota server di Vercel)
+        return awan.jawab(path)
+    r = requests.get(f"{server}{path}", timeout=1.5, headers=_hdr())
     r.raise_for_status()
     return r.json()
 
 
 def _post(server: str, path: str) -> dict:
-    r = requests.post(f"{server}{path}", timeout=3)
+    r = requests.post(f"{server}{path}", timeout=8 if awan.aktif() else 3, headers=_hdr())
     r.raise_for_status()
+    awan.segarkan()       # online: tampilan berikutnya langsung membaca hasil perintah ini
     return r.json()
 
 
@@ -376,7 +399,9 @@ def snapshot_live(server: str, bagian: str = "semua") -> dict:
             log = []
     foto = None
     money = d.get("money")
-    if money and money.get("foto"):
+    if money and money.get("foto") and awan.aktif():       # online: foto berkotak dari Supabase Storage
+        foto = awan.unduh_aman(awan.jalur_berkotak(money["foto"])) or awan.unduh_aman(money["foto"])
+    elif money and money.get("foto"):
         p = Path(money["foto"])
         boxed = OUT_DIR / p.parent.name / p.name
         foto = str(boxed) if boxed.is_file() else None
@@ -435,7 +460,9 @@ def kosongkan_kotak(petugas: str, dihitung: int | None, catatan: str) -> str | N
     if dihitung is not None:
         params["dihitung"] = int(dihitung)
     try:
-        r = requests.post(f"{server_url()}/admin/kosongkan", params=params, timeout=4)
+        r = requests.post(f"{server_url()}/admin/kosongkan", params=params, timeout=8 if awan.aktif() else 4,
+                          headers=_hdr())
+        awan.segarkan()
     except requests.RequestException:
         return "server.py tidak terhubung. Nyalakan server dulu, lalu coba lagi."
     if not r.ok:
@@ -466,7 +493,9 @@ def ambil_ragu() -> list[dict]:
 def cek_ragu(nama: str, nominal: int) -> str | None:
     """Kirim hasil cek manual ke server.py. Mengembalikan pesan kesalahan, atau None kalau berhasil."""
     try:
-        r = requests.post(f"{server_url()}/admin/ragu/cek", params={"nama": nama, "nominal": int(nominal)}, timeout=3)
+        r = requests.post(f"{server_url()}/admin/ragu/cek", params={"nama": nama, "nominal": int(nominal)},
+                          timeout=8 if awan.aktif() else 3, headers=_hdr())
+        awan.segarkan()
     except requests.RequestException:
         return "server.py tidak terhubung. Nyalakan server dulu, lalu simpan lagi."
     if r.status_code == 409:
@@ -719,7 +748,9 @@ def dialog_kosongkan():
                 st.rerun()
 
 
-def _foto_ragu(r: dict) -> str:
+def _foto_ragu(r: dict):
+    if awan.aktif():                   # online: foto dari Supabase Storage (bytes untuk st.image)
+        return awan.unduh_aman(f"ragu/{r['nama']}.jpg") or f"{server_url()}/ragu/foto?nama={r['nama']}"
     lokal = RAGU_DIR / f"{r['nama']}.jpg"
     return str(lokal) if lokal.is_file() else f"{server_url()}/ragu/foto?nama={r['nama']}"
 
@@ -830,7 +861,7 @@ def kelola_bukti(df: pd.DataFrame, ada_perubahan: bool):
     kiri, kanan = st.columns([1, 1.5], gap="medium")
     with kiri:
         if bukti.ada_foto(r["id"]):
-            st.image(str(bukti.file_foto(r["id"], kecil=True)), width="stretch")
+            st.image(bukti.gambar(r["id"], kecil=True), width="stretch")
         st.caption(f"Sekarang: {bukti.teks(r)}")
     with kanan:
         pilihan = bukti.JENIS_BUKTI + [bukti.TIDAK_ADA]
@@ -1342,9 +1373,147 @@ def halaman_tanya():
         st.rerun()
 
 
+# ---------------------------------------------------------------- login pengurus (kunci_pengurus.py)
+COOKIE_PENGURUS = "kotakamal_pengurus"
+BATAS_SALAH = 5            # salah password sebanyak ini ...
+JEDA_KUNCI_S = 300         # ... lalu harus menunggu 5 menit
+
+
+def pengaturan_pengurus() -> dict:
+    """Hash password + token: environment / .streamlit/secrets.toml, lalu st.secrets (Streamlit Cloud)."""
+    atur = kunci_pengurus.baca()
+    if not all(atur.values()):
+        try:
+            cloud = st.secrets.get("pengurus", {}) or {}
+            for k in atur:
+                atur[k] = atur[k] or (str(cloud.get(k, "")).strip() or None)
+        except Exception:        # tidak ada secrets sama sekali
+            pass
+    return atur
+
+
+@st.cache_resource
+def _percobaan() -> dict:
+    """Salah password per alamat IP, dibagi semua sesi: membuka tab baru tidak mengulang hitungan."""
+    return {}
+
+
+def _alamat() -> str:
+    try:
+        return st.context.ip_address or "lokal"
+    except Exception:
+        return "lokal"
+
+
+def _skrip_cookie(isi: str | None) -> None:
+    """Tulis (isi) atau hapus (None) cookie "ingat HP ini". Isinya tanda tangan, bukan password."""
+    if isi:
+        perintah = (f'document.cookie = "{COOKIE_PENGURUS}={isi}; Max-Age={kunci_pengurus.HARI_INGAT * 86400}; '
+                    'Path=/; SameSite=Strict" + (location.protocol === "https:" ? "; Secure" : "");')
+    else:
+        perintah = f'document.cookie = "{COOKIE_PENGURUS}=; Max-Age=0; Path=/; SameSite=Strict";'
+    try:
+        st.html(f"<script>{perintah}</script>", unsafe_allow_javascript=True)
+    except TypeError:            # Streamlit lama: login tetap jalan, hanya tidak diingat
+        pass
+
+
+def sudah_masuk() -> bool:
+    if st.session_state.get("pengurus_masuk"):
+        return True
+    if st.session_state.get("pengurus_keluar"):       # baru saja keluar: cookie lama di sesi ini diabaikan
+        return False
+    hash_ = pengaturan_pengurus()["password_hash"]
+    try:
+        tanda = st.context.cookies.get(COOKIE_PENGURUS)
+    except Exception:
+        tanda = None
+    if kunci_pengurus.cek_tanda(tanda, hash_):
+        st.session_state["pengurus_masuk"] = True
+        return True
+    return False
+
+
+def _coba_masuk() -> None:
+    """on_click tombol Masuk: hasilnya disimpan di session_state, ditampilkan di halaman_masuk()."""
+    catatan = _percobaan()
+    ip, sekarang = _alamat(), datetime.now().timestamp()
+    salah, sampai = catatan.get(ip, (0, 0.0))
+    if sampai > sekarang:
+        return
+    pw = st.session_state.get("masuk_password", "")
+    if not pw:
+        st.session_state["masuk_galat"] = "Tulis password dulu."
+        return
+    hash_ = pengaturan_pengurus()["password_hash"]
+    st.session_state["masuk_password"] = ""
+    if kunci_pengurus.cek_password(pw, hash_):
+        catatan.pop(ip, None)
+        st.session_state.update(pengurus_masuk=True, pengurus_keluar=False, masuk_galat="")
+        if st.session_state.get("masuk_ingat", True):
+            st.session_state["pengurus_cookie_baru"] = kunci_pengurus.buat_tanda(hash_)
+        return
+    salah += 1
+    if salah >= BATAS_SALAH:
+        catatan[ip] = (0, sekarang + JEDA_KUNCI_S)
+        st.session_state["masuk_galat"] = ""
+    else:
+        catatan[ip] = (salah, 0.0)
+        st.session_state["masuk_galat"] = f"Password salah. Sisa {BATAS_SALAH - salah} kali percobaan."
+
+
+def keluar() -> None:
+    st.session_state.update(pengurus_masuk=False, pengurus_keluar=True, pengurus_hapus_cookie=True,
+                            halaman="utama")
+
+
+def halaman_masuk() -> None:
+    if st.session_state.pop("pengurus_hapus_cookie", False):
+        _skrip_cookie(None)
+    with st.container(key="hal_masuk"):
+        st.markdown(f'<div class="kepala"><div class="logo"><img src="{G["ikon"]}" alt="">{html.escape(NAMA_KOTAK)}</div>'
+                    f'<div class="live">Khusus pengurus masjid</div></div>', unsafe_allow_html=True)
+        hash_ = pengaturan_pengurus()["password_hash"]
+        if not hash_:
+            st.markdown('<div class="hero masuk"><p class="ey">Dashboard pengurus</p><h1>Login pengurus belum diatur</h1>'
+                        '<p>Buat password sekali di laptop, lalu nyalakan ulang dashboard. Sampai saat itu dashboard '
+                        'ini tidak bisa dibuka.</p></div>', unsafe_allow_html=True)
+            with st.container(key="kotak_masuk"):
+                st.markdown('<p class="masuk-ket">Jalankan dari folder proyek:</p>', unsafe_allow_html=True)
+                st.code(r"ai\.venv\Scripts\python scripts\atur_password.py", language=None)
+                st.markdown('<p class="masuk-ket">Di Streamlit Cloud: isi bagian <b>[pengurus]</b> di Settings &gt; '
+                            'Secrets.</p>', unsafe_allow_html=True)
+        else:
+            st.markdown('<div class="hero masuk"><p class="ey">Dashboard pengurus</p><h1>Masuk untuk mengelola kotak amal</h1>'
+                        '<p>Masukkan password pengurus. Laporan untuk jemaah tetap bisa dibuka tanpa login.</p></div>',
+                        unsafe_allow_html=True)
+            with st.container(key="kotak_masuk"), st.form("form_masuk", border=False, enter_to_submit=True):
+                sisa = _percobaan().get(_alamat(), (0, 0.0))[1] - datetime.now().timestamp()
+                st.text_input("Password pengurus", type="password", key="masuk_password", autocomplete="current-password",
+                              disabled=sisa > 0)
+                st.checkbox("Ingat HP ini selama 30 hari", value=True, key="masuk_ingat",
+                            help="Jangan dicentang di HP pinjaman. Bisa keluar lagi lewat Detail teknis.")
+                st.form_submit_button("Masuk", type="primary", width="stretch", on_click=_coba_masuk,
+                                      icon=":material/login:", disabled=sisa > 0)
+                if sisa > 0:
+                    st.markdown(f'<p class="masuk-galat">Terlalu banyak percobaan. Coba lagi dalam '
+                                f'{max(1, math.ceil(sisa / 60))} menit.</p>', unsafe_allow_html=True)
+                elif st.session_state.get("masuk_galat"):
+                    st.markdown(f'<p class="masuk-galat">{html.escape(st.session_state["masuk_galat"])}</p>',
+                                unsafe_allow_html=True)
+        st.markdown(f'<div class="kaki"><div class="adegan" role="img" aria-label="Ilustrasi jemaah berjalan ke masjid dan beramal"></div>'
+                    f'<div class="fi"><b>Kotak Amal Cerdas</b><span class="garis"></span>{G["besokkamis"]}</div></div>',
+                    unsafe_allow_html=True)
+
+
 def halaman_utama():
     """Tiap halaman dibungkus wadah ber-key sendiri di posisi yang sama. Saat pindah halaman, Streamlit mengganti
     seluruh wadah lama sekaligus, jadi sisa gelembung chat / panel tidak tertinggal beberapa milidetik."""
+    if not sudah_masuk():
+        halaman_masuk()
+        return
+    if "pengurus_cookie_baru" in st.session_state:        # baru login dengan "Ingat HP ini"
+        _skrip_cookie(st.session_state.pop("pengurus_cookie_baru"))
     if st.session_state.get("halaman", st.query_params.get("hal", "utama")) == "tanya":
         halaman_tanya()
         return
@@ -1548,6 +1717,8 @@ def detail_teknis():
         st.select_slider("Perbarui tampilan setiap (detik)", options=[1, 2, 3, 5, 10], value=2, key="refresh")
         st.text_input("Alamat server kotak", SERVER_DEFAULT, key="server",
                       help="Isi dengan alamat yang ditampilkan server.py saat dijalankan.")
+        st.button("Keluar dari HP ini", key="btn_keluar", icon=":material/logout:", width="stretch", on_click=keluar,
+                  help="Untuk HP pinjaman: dashboard minta password lagi.")
 
 
 halaman_utama()

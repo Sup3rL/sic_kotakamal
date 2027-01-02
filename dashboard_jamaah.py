@@ -28,7 +28,11 @@ import pandas as pd
 import requests
 import streamlit as st
 
+import awan
 import bukti
+
+if awan.aktif():        # dashboard online (Streamlit Cloud): data dari Supabase, jam diatur ke WIB
+    awan.atur_zona()
 
 ROOT = Path(__file__).resolve().parent
 OUT_DIR = ROOT / "hasil"
@@ -76,6 +80,8 @@ def server_url() -> str:
 
 
 def _get(path: str):
+    if awan.aktif():      # dashboard online: dibaca langsung dari Supabase (hemat kuota server di Vercel)
+        return awan.jawab(path)
     r = requests.get(f"{server_url()}{path}", timeout=2)
     r.raise_for_status()
     return r.json()
@@ -129,7 +135,7 @@ def ambil() -> dict:
 
 def baca_pengeluaran() -> pd.DataFrame:
     try:
-        rows = json.loads(PENGELUARAN_FILE.read_text(encoding="utf-8"))
+        rows = awan.baca_json(PENGELUARAN_FILE)
     except (OSError, ValueError):
         rows = []
     df = pd.DataFrame(rows, columns=bukti.KOLOM)

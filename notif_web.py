@@ -39,6 +39,7 @@ LANGGANAN_FILE = OUT_DIR / "langganan_push.json"
 CONF_MIN = 0.65          # sama dengan MPU_CONF_MIN di firmware/esp32_main/esp32_main.ino
 CONFIRM_COUNT = 2        # sama dengan MPU_CONFIRM_COUNT
 JEDA_ULANG_S = 15        # selama alarm menyala, perangkat dibunyikan lagi tiap 15 detik
+JEDA_KIRIM_S = 4         # server online: paling lama menunggu layanan push segini sebelum membalas ESP32
 BAHAYA = ("Diguncang", "Diangkat", "Terguling")
 KONTAK_VAPID = "mailto:besokkamis@example.com"   # wajib ada di VAPID; tidak dipakai untuk mengirim email
 
@@ -89,11 +90,25 @@ def _tanda_tangan(d: int, pesan: bytes) -> bytes:
             return r.to_bytes(32, "big") + s.to_bytes(32, "big")
 
 
+def _kunci_vapid_awan() -> str:
+    """Server online: kunci VAPID disimpan sekali di Supabase (tabel simpanan, hanya bisa dibaca secret key), supaya
+    semua mesin Vercel memakai kunci yang sama tanpa perlu diisi manual."""
+    import awan
+    rows = awan.pilih("simpanan", select="nilai", kunci="eq.vapid")
+    if not rows:
+        awan.tambah("simpanan", {"kunci": "vapid", "nilai": {"d": f"{secrets.randbelow(_N - 1) + 1:064x}"}},
+                    on_conflict="kunci", abaikan=True)   # dua mesin bersamaan: yang pertama menang
+        rows = awan.pilih("simpanan", select="nilai", kunci="eq.vapid")
+    return rows[0]["nilai"]["d"]
+
+
 class Vapid:
     """Pasangan kunci VAPID server. Kunci publik dibagikan ke browser saat berlangganan."""
 
-    def __init__(self):
+    def __init__(self, awan: bool = False):
         d = os.environ.get("VAPID_PRIVATE_KEY", "").strip()
+        if not d and awan:
+            d = _kunci_vapid_awan()
         if not d:
             try:
                 d = json.loads(VAPID_FILE.read_text(encoding="utf-8"))["d"]
@@ -158,22 +173,62 @@ class Langganan:
             return [x["endpoint"] for x in self._data]
 
 
+class LanggananAwan:
+    """Sama dengan Langganan, tetapi disimpan di Supabase (tabel langganan_push) untuk server online."""
+
+    def daftar(self, langganan: dict, perangkat: str = "") -> bool:
+        import awan
+        ep = str((langganan or {}).get("endpoint") or "")
+        if not ep.startswith("https://") or len(ep) > 1000:
+            return False
+        awan.tambah("langganan_push", {"endpoint": ep, "perangkat": " ".join(str(perangkat).split())[:80],
+                                       "sejak": datetime.now().isoformat(timespec="seconds")}, on_conflict="endpoint")
+        return True
+
+    def hapus(self, endpoint: str) -> None:
+        import awan
+        if endpoint:
+            awan.hapus("langganan_push", endpoint=f"eq.{endpoint}")
+
+    def semua(self) -> list[str]:
+        import awan
+        return [x["endpoint"] for x in awan.pilih("langganan_push", select="endpoint")]
+
+
 class WebPush:
-    def __init__(self):
-        self.vapid = Vapid()
-        self.langganan = Langganan()
+    def __init__(self, awan: bool = False):
+        # Server online (Vercel): mesin bisa dibekukan begitu balasan terkirim, jadi push dikirim dulu sampai
+        # selesai (paling lama JEDA_KIRIM_S detik) baru ESP32 dibalas. Di laptop: di thread, tidak menahan balasan.
+        self._awan = awan
+        self._vapid = None
+        self.langganan = LanggananAwan() if awan else Langganan()
+        if not awan:
+            self._vapid = Vapid()
+
+    @property
+    def vapid(self) -> Vapid:
+        if self._vapid is None:          # online: kunci diambil dari Supabase saat pertama dibutuhkan
+            self._vapid = Vapid(awan=True)
+        return self._vapid
 
     def kirim_semua(self) -> None:
         """Push kosong ke semua perangkat (di thread sendiri, tidak menahan balasan ke ESP32)."""
+        utas = []
         for ep in self.langganan.semua():
-            threading.Thread(target=self._kirim, args=(ep,), daemon=True).start()
+            t = threading.Thread(target=self._kirim, args=(ep,), daemon=True)
+            t.start()
+            utas.append(t)
+        if self._awan:
+            batas = time.monotonic() + JEDA_KIRIM_S
+            for t in utas:
+                t.join(max(0.0, batas - time.monotonic()))
 
     def _kirim(self, endpoint: str) -> None:
         req = urllib.request.Request(endpoint, data=b"", method="POST", headers={
             "TTL": "60", "Urgency": "high", "Topic": "alarm-kotak",
             "Authorization": self.vapid.otorisasi(endpoint)})
         try:
-            with urllib.request.urlopen(req, timeout=10):
+            with urllib.request.urlopen(req, timeout=JEDA_KIRIM_S if self._awan else 10):
                 pass
         except urllib.error.HTTPError as e:
             if e.code in (404, 410):          # perangkat sudah berhenti berlangganan
@@ -195,6 +250,22 @@ class PantauAlarm:
         self.alarm, self._alert, self._normal = "Normal", 0, 0
         self._sejak, self._kejadian, self._bisu, self._terakhir = None, "aman", False, 0.0
 
+    def ke_dict(self) -> dict:
+        """Keadaan untuk disimpan di Supabase (server online: tiap permintaan bisa di mesin yang berbeda)."""
+        with self._lock:
+            return {"alarm": self.alarm, "alert": self._alert, "normal": self._normal, "sejak": self._sejak,
+                    "kejadian": self._kejadian, "bisu": self._bisu, "terakhir": self._terakhir}
+
+    @classmethod
+    def dari_dict(cls, d: dict | None, bangunkan=None) -> "PantauAlarm":
+        """Kebalikan ke_dict(). Jam = time.time (sama di semua mesin), bukan time.monotonic."""
+        a = cls(bangunkan=bangunkan, jam=time.time)
+        d = d or {}
+        a.alarm, a._alert, a._normal = d.get("alarm", "Normal"), int(d.get("alert", 0)), int(d.get("normal", 0))
+        a._sejak, a._kejadian = d.get("sejak"), d.get("kejadian", "aman")
+        a._bisu, a._terakhir = bool(d.get("bisu", False)), float(d.get("terakhir", 0.0))
+        return a
+
     def status(self) -> dict:
         with self._lock:
             return {"alarm": self.alarm, "sejak": self._sejak, "kejadian": self._kejadian,
@@ -205,11 +276,11 @@ class PantauAlarm:
             lama = self.alarm
             self._bisu = buzzer_mati
             if label == "Normal":
-                self._alert, self._normal = 0, self._normal + 1
+                self._alert, self._normal = 0, min(self._normal + 1, CONFIRM_COUNT)
                 if self._normal >= CONFIRM_COUNT:
                     self.alarm = "Normal"
             elif label in BAHAYA and confidence >= CONF_MIN:
-                self._normal, self._alert = 0, self._alert + 1
+                self._normal, self._alert = 0, min(self._alert + 1, CONFIRM_COUNT)
                 if self._alert >= CONFIRM_COUNT:
                     self.alarm = label
             baru, sekarang, bangun = self.alarm, self._jam(), False

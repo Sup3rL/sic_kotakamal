@@ -154,6 +154,22 @@ def css(G: dict) -> str:
                          url('{G["hero"]}') 74% bottom / auto var(--gb) no-repeat, {ZAMRUD}; }}
   }}
 
+  /* halaman login pengurus (dashboard.py halaman_masuk): banner masjid yang sama, kotak password di bawahnya */
+  .hero.masuk {{ min-height: clamp(240px, 17vw, 320px); }}
+  .hero.masuk h1 {{ font-family: {FONT_JUDUL} !important; font-weight: 500 !important; color: #fff !important;
+                    font-size: clamp(1.9rem, 4.6vw, 3rem) !important; line-height: 1.12 !important; margin: .3rem 0 .5rem !important;
+                    padding: 0 !important; max-width: 16ch; }}
+  .hero.masuk p:not(.ey) {{ color: #CFE3D7; max-width: 44ch; margin: 0; }}
+  .st-key-kotak_masuk {{ max-width: 440px; margin: -2.4rem auto 0; position: relative; z-index: 1; background: #fff;
+                         border: 1px solid var(--garis); border-radius: 18px; padding: 1.3rem 1.4rem 1.1rem;
+                         box-shadow: 0 14px 34px -22px rgba(14,59,46,.45); }}
+  @media (max-width: 900px) {{ .st-key-kotak_masuk {{ margin-top: 1rem; }} }}
+  .st-key-kotak_masuk [data-testid="stForm"] {{ border: 0; padding: 0; }}
+  .st-key-kotak_masuk button[kind="primaryFormSubmit"] {{ min-height: 2.9rem; }}
+  .masuk-galat {{ color: {MERAH}; font-size: .92rem; margin: .5rem 0 0; }}
+  .masuk-ket {{ color: var(--pudar); font-size: .92rem; margin: 0 0 .4rem; }}
+  .st-key-btn_keluar {{ margin-top: .6rem; }}
+
   /* judul bagian */
   .jd {{ font-family: {FONT_JUDUL} !important; font-weight: 600 !important; font-size: clamp(1.55rem, 3.4vw, 1.95rem) !important;
          color: var(--zamrud) !important; margin: clamp(2rem, 6vw, 3.6rem) 0 .2rem !important; padding: 0 !important; line-height: 1.2 !important; }}

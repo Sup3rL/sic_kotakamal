@@ -1,0 +1,25 @@
+# Tidak diunggah ke Vercel (server online hanya butuh server.py, api/, ai/money, notif_web.py, awan.py, kunci_pengurus.py)
+photos/
+data/
+data_bersih/
+docs/
+firmware/
+hasil/
+static/
+tampilan/
+scripts/
+ai/mpu6050/
+ai/money/models/uang_kertas_kotak_v1.onnx
+ai/money/models/uang_kertas_kotak_v2.onnx
+ai/money/models/uang_kertas_v2.onnx
+ai/money/models/uang_v2.onnx
+*.ipynb
+.streamlit/secrets.toml
+firmware/**/secrets.h
+# Paket dashboard (Streamlit). Server Vercel memakai pyproject.toml / api/requirements.txt.
+/requirements.txt
+dashboard.py
+dashboard_jamaah.py
+asisten.py
+laporan_excel.py
+bukti.py

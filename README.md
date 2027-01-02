@@ -51,6 +51,11 @@ bukti.py                   Bukti pengeluaran (foto nota/kwitansi/barang/serah te
 asisten.py                 Tanya jawab catatan kotak lewat Gemini, terpasang di dashboard pengurus (docs/ASISTEN.md)
 static/                    Banner & footer (dibuat otomatis) + sw-alarm.js (service worker notifikasi alarm)
 notif_web.py               Notifikasi alarm ke semua perangkat pengurus lewat Web Push (dipakai server.py)
+kunci_pengurus.py          Login pengurus dashboard DKM + token perintah pengurus (scripts/atur_password.py)
+awan.py                    Mode online: data di Supabase, bukan hasil/ (hanya aktif kalau Supabase diatur)
+api/, vercel.json          Server online di Vercel (api/index.py menjalankan server.py)
+deploy/supabase.sql        Isi database Supabase untuk mode online
+requirements.txt           Paket dashboard untuk Streamlit Community Cloud
 hasil/                     Output server (log, total, foto berkotak); dibuat otomatis, tidak di-commit
 ```
 
@@ -90,6 +95,16 @@ rendah. Chatbot belum punya angka karena belum diuji dengan Gemini asli. Ringkas
 
 ## Dashboard Streamlit
 
+Sekali saja sebelum pertama kali: buat password pengurus. Dashboard DKM tidak bisa dibuka sebelum ini.
+
+```bash
+ai\.venv\Scripts\python scripts\atur_password.py    # Windows; Linux: ai/.venv/bin/python scripts/atur_password.py
+```
+
+Password diketik di terminal (tidak terlihat). Yang disimpan hanya hash-nya, di `.streamlit/secrets.toml` (tidak ikut
+ter-commit). Jalankan lagi untuk mengganti password; semua HP yang diingat harus masuk lagi. Untuk Streamlit Cloud,
+salin bagian `[pengurus]` dari file itu ke Settings > Secrets.
+
 Jalankan `server.py` dulu, lalu:
 
 ```bash
@@ -102,6 +117,9 @@ ai\.venv\Scripts\python -m streamlit run dashboard_jamaah.py --server.port 8502
 
 Dashboard pengurus (`dashboard.py`):
 
+- **Login pengurus**: satu password untuk semua pengurus. "Ingat HP ini" menyimpan login selama 30 hari; keluar
+  lewat **Detail teknis > Keluar dari HP ini**. Salah 5 kali, harus menunggu 5 menit. Perintah pengurus ke
+  `server.py` (kosongkan kotak, hentikan alarm, cek foto) ikut dikunci token, jadi tidak bisa dipanggil langsung.
 - **Sisa saldo infak** (sorotan utama) beserta total infak terkumpul, dana yang sudah dialokasikan, dan infak hari ini.
 - **Status kotak** dari model MPU6050 (Aman / Kotak diguncang / diangkat / terguling) dengan bacaan sensor
   langsung: kemiringan, getaran, putaran.
@@ -151,6 +169,7 @@ lalu diteruskan ke ESP32 utama lewat balasan `POST /mpu/predict` (field `"buzzer
 
 ## Panduan
 
+- Deploy online gratis (Supabase + Vercel + Streamlit Community Cloud): [docs/Deploy.md](docs/Deploy.md)
 - Panduan menjalankan sistem: [docs/HOW_TO_USE.md](docs/HOW_TO_USE.md)
 - Ringkasan AI: [ai/README.md](ai/README.md)
 - Chatbot "Tanya infaQu": [panduan](docs/ASISTEN.md), [panduan pemasangan untuk AI coding](docs/chatbot.md)

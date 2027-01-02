@@ -25,6 +25,7 @@ Baca [Konteks.md](Konteks.md) untuk desain dan status proyek, [README.md](README
 - `firmware/*/wifi_setup.h`: portal Wi-Fi + alamat server dari HP (WiFiManager); kedua salinan harus identik.
 - `firmware/*/secrets.h`: nilai awal Wi-Fi dan alamat server (git-ignored; template `secrets.example.h`).
 - `server.py`: terima foto ESP32-CAM untuk deteksi uang dan fitur MPU dari ESP32 utama untuk klasifikasi gerakan.
+- `awan.py`: mode online (Supabase). Aktif hanya kalau `[supabase]` / `SUPABASE_URL` diisi; `server.py` dan dashboard memakai jalur yang sama, tanpanya tetap folder `hasil/`. Server online = `api/index.py` di Vercel, skema database `deploy/supabase.sql`, panduan `docs/Deploy.md`. Fitur baru yang menyimpan data harus jalan di kedua mode.
 
 ## Aturan kerja
 

@@ -172,6 +172,13 @@ const float MPU_CONF_MIN = 0.65f;           // minimum AI confidence to trigger 
 const uint8_t MPU_CONFIRM_COUNT = 2;        // consecutive windows needed to confirm/clear alarm
 const unsigned long ALARM_STALE_MS = 10000; // no motion reading this long (MPU lost, recording): alarm off
 const unsigned long SERVER_STALE_MS = 15000;// no reply from server.py this long: dashboard "mute" no longer applies
+// Online server (HTTPS, Vercel free plan: 1 million requests a month). Motion is sent every second only while
+// the box is moving and MPU_SEND_AFTER_MS after; when calm, every MPU_SEND_CALM_MS (the dashboard still shows
+// the box as connected). Local server.py over HTTP: every second, as before.
+const unsigned long MPU_SEND_CALM_MS  = 5000;
+const unsigned long MPU_SEND_AFTER_MS = 5000;
+const unsigned long SERVER_STALE_HTTPS_MS = 30000;  // calm replies come every 5 s (+ a slow TLS request)
+const unsigned long LCD_SYNC_MS = 10000, LCD_SYNC_HTTPS_MS = 30000;   // baseline of the AI result number
 
 Servo tray, slotServo;
 // Both sensors wake up at 0x29 and are moved to these addresses at boot.
@@ -408,7 +415,7 @@ void buzzerTick() {
   if (activeAlarm != ALARM_NONE && stale) {
     activeAlarm = ALARM_NONE;
   }
-  if (nowMs - lastServerReplyMs > SERVER_STALE_MS) buzzerMuted = false;   // no server -> no dashboard control; never stay muted offline
+  if (nowMs - lastServerReplyMs > (serverIsHttps() ? SERVER_STALE_HTTPS_MS : SERVER_STALE_MS)) buzzerMuted = false;   // no server -> no dashboard control; never stay muted offline
   MpuAlarm a = activeAlarm;
   bool muted = buzzerMuted;
   portEXIT_CRITICAL(&mpuMux);
@@ -608,6 +615,13 @@ QueueHandle_t mpuFeatureQueue = nullptr;
 // Hands one second of motion to the network task (dashboard + notifications on server.py).
 void queueMpuFeatures(const float f[MPU_N_FITUR], int kelas, float yakin) {
   if (!mpuFeatureQueue || WiFi.status() != WL_CONNECTED) return;
+  static unsigned long lastSent = 0, lastMoving = 0;
+  unsigned long nowMs = millis();
+  bool moving = strcmp(MPU_KELAS[kelas], "Normal") != 0;
+  if (moving) lastMoving = nowMs;
+  bool recent = lastMoving && nowMs - lastMoving <= MPU_SEND_AFTER_MS;
+  if (serverIsHttps() && !moving && !recent && lastSent && nowMs - lastSent < MPU_SEND_CALM_MS) return;
+  lastSent = nowMs;
   MpuFeatureRow row;
   for (int i = 0; i < MPU_N_FITUR; i++) row.f[i] = f[i];
   row.kelas = (int8_t)kelas;
@@ -1314,8 +1328,8 @@ void serverTick() {
     return;
   }
   if (got) lastSeq = seq;                   // baseline, to tell new results from old
-  if (conn && !recording && millis() >= nextSync) {   // every 10 s
-    nextSync = millis() + 10000;
+  if (conn && !recording && millis() >= nextSync) {   // every 10 s (30 s to an online server)
+    nextSync = millis() + (serverIsHttps() ? LCD_SYNC_HTTPS_MS : LCD_SYNC_MS);
     lcdAsk();
   }
 }
