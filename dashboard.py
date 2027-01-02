@@ -97,7 +97,10 @@ def pasang_css(css: str) -> None:
 # ---------------------------------------------------------------- gambar & gaya (tampilan/gaya.py)
 @st.cache_data
 def gambar() -> dict:
-    return gaya.gambar() | {"bintang": gaya.bintang8()}
+    # Isi fungsi ini ikut menentukan cache: kalau gaya.gambar() menambah gambar baru, ubah juga baris di bawah supaya
+    # Streamlit Cloud tidak memakai cache lama (ikon_terang dipakai halaman login).
+    g = gaya.gambar()
+    return g | {"bintang": gaya.bintang8(), "ikon_terang": g.get("ikon_terang", g["ikon"])}
 
 
 G = gambar()
@@ -1498,7 +1501,7 @@ def halaman_masuk() -> None:
                     st.text_input("Password pengurus", type="password", key="masuk_password",
                                   autocomplete="current-password", disabled=sisa > 0)
                     st.checkbox("Ingat perangkat ini selama 30 hari", value=True, key="masuk_ingat",
-                                help="Jangan dicentang di perangkat pinjaman atau umum. Bisa keluar lagi lewat Detail teknis.")
+                                help="Selama 30 hari tidak perlu memasukkan password lagi di perangkat ini.")
                     st.form_submit_button("Masuk", type="primary", width="stretch", on_click=_coba_masuk,
                                           icon=":material/login:", disabled=sisa > 0)
                     if sisa > 0:
@@ -1723,8 +1726,7 @@ def detail_teknis():
         st.select_slider("Perbarui tampilan setiap (detik)", options=[1, 2, 3, 5, 10], value=2, key="refresh")
         st.text_input("Alamat server kotak", SERVER_DEFAULT, key="server",
                       help="Isi dengan alamat yang ditampilkan server.py saat dijalankan.")
-        st.button("Keluar dari perangkat ini", key="btn_keluar", icon=":material/logout:", width="stretch", on_click=keluar,
-                  help="Untuk HP pinjaman: dashboard minta password lagi.")
+        st.button("Keluar dari perangkat ini", key="btn_keluar", icon=":material/logout:", width="stretch", on_click=keluar)
 
 
 halaman_utama()
