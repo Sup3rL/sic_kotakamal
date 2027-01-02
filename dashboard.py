@@ -50,7 +50,7 @@ RAGU_DIR = OUT_DIR / "ragu"                     # foto yang nominalnya ragu (dit
 PENGOSONGAN_FILE = OUT_DIR / "pengosongan.json"  # riwayat pengosongan kotak (ditulis server.py)
 
 # ---------------------------------------------------------------- pengaturan
-NAMA_KOTAK = "Kotak Amal Cerdas"           # ganti dengan nama masjid, mis. "Kotak Amal Masjid Al-Ikhlas"
+NAMA_KOTAK = "InfaQu"                      # nama proyek; tampil di kepala halaman, judul tab, laporan Excel
 SERVER_DEFAULT = "http://127.0.0.1:8000"   # bukan "localhost": di Windows itu dicoba lewat IPv6 dulu (±2 detik)
 try:   # dashboard online: alamat server.py di Vercel dari Secrets (server = "https://....vercel.app")
     SERVER_DEFAULT = str(st.secrets.get("server", "") or SERVER_DEFAULT).strip().rstrip("/")
@@ -1120,7 +1120,7 @@ SKRIP_GESER_TANYA = """<script>
 def tombol_tanya_melayang():
     """Tombol bulat emas di pojok kanan bawah dashboard: membuka halaman Tanya Kotak Amal. Bisa digeser."""
     with st.container(key="fab_tanya"):
-        st.button(":material/forum:", key="btn_fab_tanya", on_click=_buka_tanya, help="Tanya Kotak Amal (bisa digeser)")
+        st.button(":material/forum:", key="btn_fab_tanya", on_click=_buka_tanya, help="Tanya InfaQu (bisa digeser)")
         try:
             st.html(SKRIP_GESER_TANYA, unsafe_allow_javascript=True)
         except TypeError:        # Streamlit lama tanpa unsafe_allow_javascript: tombol tetap jalan, hanya tidak bisa digeser
@@ -1350,7 +1350,7 @@ def halaman_tanya():
         with st.container(key="tanya_halaman"):
             st.button("Kembali ke dashboard", icon=":material/arrow_back:", key="btn_kembali", on_click=_tutup_tanya)
             pasang_skrip_pindah()
-            st.markdown('<h1 class="tanya-judul">Tanya Kotak Amal</h1>'
+            st.markdown('<h1 class="tanya-judul">Tanya InfaQu</h1>'
                         '<p class="tanya-sub">Jawaban dihitung dari catatan infak dan pengeluaran yang tersimpan di kotak.</p>',
                         unsafe_allow_html=True)
             baris = [_gelembung_kotak(TANYA_SAMBUTAN)]
@@ -1523,7 +1523,7 @@ def halaman_masuk() -> None:
                         st.markdown(f'<p class="masuk-galat">{html.escape(st.session_state["masuk_galat"])}</p>',
                                     unsafe_allow_html=True)
         st.markdown(f'<div class="kaki"><div class="adegan" role="img" aria-label="Ilustrasi jemaah berjalan ke masjid dan beramal"></div>'
-                    f'<div class="fi"><b>Kotak Amal Cerdas</b><span class="garis"></span>{G["besokkamis"]}</div></div>',
+                    f'<div class="fi"><b>{NAMA_KOTAK}</b><span class="garis"></span>{G["besokkamis"]}</div></div>',
                     unsafe_allow_html=True)
 
 
@@ -1696,7 +1696,7 @@ def isi_dashboard():
             detail_teknis()
 
     st.markdown(f'<div class="kaki"><div class="adegan" role="img" aria-label="Ilustrasi jemaah berjalan ke masjid dan beramal"></div>'
-                f'<div class="fi"><b>Kotak Amal Cerdas</b><span class="garis"></span>{G["besokkamis"]}</div></div>',
+                f'<div class="fi"><b>{NAMA_KOTAK}</b><span class="garis"></span>{G["besokkamis"]}</div></div>',
                 unsafe_allow_html=True)
 
 

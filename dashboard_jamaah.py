@@ -39,7 +39,7 @@ OUT_DIR = ROOT / "hasil"
 PENGELUARAN_FILE = OUT_DIR / "pengeluaran.json"
 PENGOSONGAN_FILE = OUT_DIR / "pengosongan.json"
 
-NAMA_KOTAK = "Kotak Amal Cerdas"           # samakan dengan dashboard.py
+NAMA_KOTAK = "InfaQu"                      # samakan dengan dashboard.py
 SERVER_DEFAULT = "http://127.0.0.1:8000"
 DIHITUNG = ("ok", "manual", "koin")        # status di log.txt yang masuk total infak
 JENIS = {"ok": "uang kertas", "koin": "koin", "manual": "nominal dicek pengurus"}
@@ -332,7 +332,7 @@ def halaman():
     perkembangan()
 
     st.markdown(f'<div class="kaki"><div class="adegan" role="img" aria-label="Ilustrasi jemaah berjalan ke masjid dan beramal"></div>'
-                f'<div class="fi"><b>Kotak Amal Cerdas</b><span class="garis"></span>{G["besokkamis"]}</div></div>',
+                f'<div class="fi"><b>{NAMA_KOTAK}</b><span class="garis"></span>{G["besokkamis"]}</div></div>',
                 unsafe_allow_html=True)
 
 

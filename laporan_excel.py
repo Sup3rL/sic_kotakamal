@@ -126,13 +126,13 @@ def _cetak(ws: Worksheet, baris_kop: int, lanskap: bool = False) -> None:
     ws.print_options.horizontalCentered = True
     ws.page_margins.left = ws.page_margins.right = 0.5
     ws.page_margins.top, ws.page_margins.bottom = 0.6, 0.7
-    ws.oddFooter.left.text = "Kotak Amal Cerdas"
+    ws.oddFooter.left.text = "InfaQu"
     ws.oddFooter.right.text = "Halaman &P dari &N"
     ws.oddFooter.left.size = ws.oddFooter.right.size = 9
 
 
 def buat_laporan(infak: pd.DataFrame, pengeluaran: pd.DataFrame, pengosongan: list[dict], *,
-                 nama: str = "Kotak Amal Cerdas", sejak: datetime | None = None,
+                 nama: str = "InfaQu", sejak: datetime | None = None,
                  isi_kotak: int = 0) -> bytes:
     """infak: kolom waktu (datetime), status (ok/koin/manual), nominal. pengeluaran: tanggal, peruntukan,
     kategori, nominal. pengosongan: daftar dict dari server (waktu, tercatat, dihitung, selisih, petugas, catatan).
@@ -260,7 +260,7 @@ def buat_laporan(infak: pd.DataFrame, pengeluaran: pd.DataFrame, pengosongan: li
     for lembar in wb.worksheets:
         lembar.sheet_properties.tabColor = ZAMRUD if lembar.title == "Ringkasan" else HIJAU
     wb.properties.title = f"Laporan kas infak {nama}"
-    wb.properties.creator = "Kotak Amal Cerdas (besokkamis)"
+    wb.properties.creator = "InfaQu (besokkamis)"
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
